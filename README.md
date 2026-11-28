@@ -188,5 +188,3 @@ crowdwork-hub/
 - Python 3.10+ / 官方 `mcp` SDK（2.x，MCPServer）
 - 传输：stdio + Streamable HTTP（SSE 已弃用，未采用）
 - 工具返回结构化输出（structuredContent）+ 可操作错误信息，便于 LLM 自主纠错
-
-> AI生成
