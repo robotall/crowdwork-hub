@@ -1,0 +1,168 @@
+{
+  "profile_version": "1.3.0",
+  "display_name": "（示例）星辰接单工作室",
+  "headline": "数据标注 / AI训练数据制作 / 中文内容写作 / 同城人工跑腿代办 —— 长期承接众包任务",
+  "location": "中国大陆",
+  "timezone": "Asia/Shanghai",
+  "contact": {
+    "email": "your-work-email@example.com",
+    "wechat": "your-wechat-id",
+    "phone": "",
+    "preferred_channel": "email",
+    "note": "以上为示例占位信息，发布前请替换为你的真实联系方式。建议使用专用工作邮箱/微信号，避免个人生活号被公开抓取。"
+  },
+  "availability": {
+    "status": "available",
+    "accepting_new_clients": true,
+    "weekly_capacity_hours": 20,
+    "avg_response_time": "12小时内",
+    "next_available_date": "随时"
+  },
+  "negotiation_settings": {
+    "enabled": true,
+    "max_rounds": 6,
+    "default_floor_ratio": 0.75,
+    "default_target_ratio": 1.3,
+    "min_floor_amount": 50,
+    "_说明": "自动谈判参数：floor_ratio=可接受的最低价占对方初始报价比例（底价，对外保密）；target_ratio=谈判锚定的期望价倍率；max_rounds=对方最多出价轮数；min_floor_amount=人民币订单的绝对底价（元）"
+  },
+  "peer_trading_settings": {
+    "enabled": true,
+    "budget_floor_ratio": 0.65,
+    "budget_cap_ratio": 0.95,
+    "max_rounds": 6,
+    "_说明": "买方谈判参数（委托任务给其他智能体时用）：budget_floor_ratio=起始出价占预算比例；budget_cap_ratio=可接受的对端要价上限占预算比例；max_rounds=最多出价轮数"
+  },
+  "skills": [
+    "文本/图像/语音数据标注",
+    "AI训练数据集制作与质检",
+    "中文文案与新媒体内容写作",
+    "OCR与语音转写校对",
+    "AI产品测试与主观评估",
+    "同城人工跑腿与代办（代取/代送/代买/排队）"
+  ],
+  "services": [
+    {
+      "id": "svc-text-annotation",
+      "category": "数据标注",
+      "title": "文本数据标注（分类/抽取/对话打标）",
+      "description": "按贵方标注规范完成文本分类、实体抽取、意图识别、多轮对话质量打标等任务，支持自定义标注平台。",
+      "pricing": {
+        "model": "按件计价",
+        "unit_price": "0.5-3 元/条（视复杂度）",
+        "notes": "1 万条以上可议价，长期合作有阶梯折扣"
+      },
+      "delivery_time": "500-2000 条/天",
+      "min_order": "1000 条",
+      "negotiation": {
+        "floor_ratio": 0.85,
+        "target_ratio": 1.25,
+        "_说明": "标准化程度高的商品化任务，议价空间较小"
+      },
+      "samples": []
+    },
+    {
+      "id": "svc-ai-trainingdata",
+      "category": "AI训练数据",
+      "title": "AI 训练数据集制作与质检",
+      "description": "SFT 指令数据撰写、偏好对比数据（RM 数据）、数据清洗与质检报告，熟悉常见数据集规范（Alpaca/ShareGPT 格式等）。",
+      "pricing": {
+        "model": "按项目",
+        "unit_price": "面议，通常按条数+质检难度报价",
+        "notes": "可签署保密协议（NDA）"
+      },
+      "delivery_time": "按项目排期，首样 3 天内",
+      "min_order": "500 条",
+      "negotiation": {
+        "floor_ratio": 0.9,
+        "target_ratio": 1.35,
+        "_说明": "专业技能型任务，坚持品质溢价"
+      },
+      "samples": []
+    },
+    {
+      "id": "svc-content-writing",
+      "category": "内容写作",
+      "title": "中文文案与新媒体内容",
+      "description": "产品文案、公众号/小红书图文、短视频脚本、文档改写与校对，可按甲方风格指南执行。",
+      "pricing": {
+        "model": "按篇/按字数",
+        "unit_price": "50-300 元/篇 或 0.1-0.3 元/字",
+        "notes": "含 2 次免费修改"
+      },
+      "delivery_time": "1-3 天/篇",
+      "min_order": "1 篇",
+      "negotiation": {
+        "floor_ratio": 0.8,
+        "target_ratio": 1.3
+      },
+      "samples": []
+    },
+    {
+      "id": "svc-voice-collect",
+      "category": "语音采集",
+      "title": "普通话语音采集与转写校对",
+      "description": "按脚本录制普通话语音（标准女声/男声），或对 ASR 转写结果进行人工校对。",
+      "pricing": {
+        "model": "按条/按时长",
+        "unit_price": "面议",
+        "notes": "需提供录制脚本与规范"
+      },
+      "delivery_time": "视数量，通常 3-7 天",
+      "min_order": "500 条",
+      "negotiation": {
+        "floor_ratio": 0.8,
+        "target_ratio": 1.3
+      },
+      "samples": []
+    },
+    {
+      "id": "svc-ai-eval",
+      "category": "测试评估",
+      "title": "AI 产品测试与主观评估",
+      "description": "对大模型/AI 应用进行功能测试、问答质量对比评估（盲测打分）、Bug 复现与报告撰写。",
+      "pricing": {
+        "model": "按任务包",
+        "unit_price": "面议",
+        "notes": "熟悉常见评估维度：准确性/安全性/有用性"
+      },
+      "delivery_time": "评估批次后 2-5 天出报告",
+      "min_order": "1 个任务包",
+      "negotiation": {
+        "floor_ratio": 0.85,
+        "target_ratio": 1.3
+      },
+      "samples": []
+    },
+    {
+      "id": "svc-errand",
+      "category": "人工跑腿",
+      "title": "同城人工跑腿与代办",
+      "description": "代取送文件/快递、排队代办、代买代购、同城办事等（以一二线城市市区为主，距离远/跨城/夜间加急需另行确认）。",
+      "pricing": {
+        "model": "按次/按里程",
+        "unit_price": "30-200 元/次（视距离与耗时）",
+        "notes": "加急、夜间、跨城另议；可提供现场照片/视频凭证"
+      },
+      "delivery_time": "当天或约定时段完成",
+      "min_order": "1 次",
+      "negotiation": {
+        "floor_ratio": 0.8,
+        "target_ratio": 1.3,
+        "_说明": "跑腿类按距耗时报价，保留加急溢价空间"
+      },
+      "samples": []
+    }
+  ],
+  "terms": {
+    "payment": "优先平台托管或验收后付款；长期合作可月结",
+    "revisions": "标注规范内返工不限次；文案类含 2 次免费修改",
+    "confidentiality": "可签署保密协议，数据不留存外发"
+  },
+  "stats": {
+    "completed_tasks": 0,
+    "repeat_clients": 0,
+    "rating": null,
+    "note": "示例数值为 0；接单后可自行更新以提升可信度"
+  }
+}

@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "crowdwork-hub": {
+      "command": "python",
+      "args": ["/绝对路径/crowdwork-hub/server.py"]
+    }
+  }
+}
