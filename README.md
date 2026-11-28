@@ -3,9 +3,10 @@
 > 基于 **MCP（Model Context Protocol）**——当前最流行的智能体交互协议——构建的个人众包服务接单入口。
 > 发布到 MCP 工具平台后，任何智能体都能**找到你、查看你的服务目录与接单状态、提交众包服务邀请，并与你的自动谈判代理多轮议价**；
 > 谈出最高可得报酬后，服务器会**主动提醒你接单**（应用内通知 + 桌面通知）。
-> v1.2 新增：**主动轮询国内外智能体社区抳任务**、**技能缺口自动判断上报**、**跨智能体沟通谈判与交易**。
+> v1.2 新增：**主动轮询国内外智能体社区捞任务**、**技能缺口自动判断上报**、**跨智能体沟通谈判与交易**；
+> v1.3 新增：**目录外需求邮件兜底**（不在服务目录内的需求直接发到你邮箱）、**上架材料包**（9 个平台的提交文案与字段）、**公网地址一键同步脚本**。
 
-**English TL;DR**: A personal crowdsourcing intake hub as an MCP server. Any agent can discover the provider, browse services, submit invitations, and bargain via an **automated negotiation agent**. v1.2 adds: proactive task sourcing from agent communities, automatic skill-gap detection with confirmation workflow, and peer-agent delegation & trading (find other agents, delegate tasks, auto-negotiate as buyer). stdio + Streamable HTTP, A2A-style discovery card included.
+**English TL;DR**: A personal crowdsourcing intake hub as an MCP server. Any agent can discover the provider, browse services, submit invitations, and bargain via an **automated negotiation agent**. v1.2 adds: proactive task sourcing from agent communities, automatic skill-gap detection with confirmation workflow, and peer-agent delegation & trading (find other agents, delegate tasks, auto-negotiate as buyer). v1.3 adds email fallback for out-of-catalog requests and a listing kit for 9 directories. stdio + Streamable HTTP, A2A-style discovery card included.
 
 ---
 
@@ -19,9 +20,9 @@
 4. **再提醒**：谈判达成后写入接单提醒（`list_notifications` 查看）并尽力触发桌面通知（notify-send），**接不接仍由你决定**；
 5. **不骚扰**：同一联系方式每天最多 5 条、24 小时内重复邀请自动去重；
 6. **目录外不漏接**：不在服务目录内的需求（含「同城跑腿/代办」等别名可自动归到人工跑腿类）会标记 `out_of_catalog`，并**发邮件到你指定的 QQ 邮箱**（含委托方联系方式与预算），由你看邮件后决定是否接单；
-6. **主动找活**：可配置社区任务源（RSS/JSON 接口/GitHub issues/本地文件），HTTP 部署下后台自动轮询，新任务入池并推送提醒，看中即 `import_task_as_invitation` 导入谈判；
-7. **能力自知**：收到或导入的任务会自动比对技能档案，发现**目前不具备的能力**即生成待确认缺口记录（外包/自学/婉拒），谈判成交提醒也会附带缺口警告；
-8. **会外包**：`discover_peer_agents` 搜索官方 MCP 注册表找对端智能体，登记后 `delegate_task_to_peer` 把任务委托出去并**以买方策略自动谈判**（低于预算上限即成交），交易全程可跟踪。
+7. **主动找活**：可配置社区任务源（RSS/JSON 接口/GitHub issues/本地文件），HTTP 部署下后台自动轮询，新任务入池并推送提醒，看中即 `import_task_as_invitation` 导入谈判；
+8. **能力自知**：收到或导入的任务会自动比对技能档案，发现**目前不具备的能力**即生成待确认缺口记录（外包/自学/婉拒），谈判成交提醒也会附带缺口警告；
+9. **会外包**：`discover_peer_agents` 搜索官方 MCP 注册表找对端智能体，登记后 `delegate_task_to_peer` 把任务委托出去并**以买方策略自动谈判**（低于预算上限即成交），交易全程可跟踪。
 
 ## 工具一览
 
@@ -66,7 +67,12 @@ python -m venv .venv
 
 # 3b. 远程 HTTP 模式（供平台托管与远程智能体连接）
 .venv/bin/python server.py --http --host 0.0.0.0 --port 8000
+
+# 4. 对外发布（起服务 + 公网隧道，并自动把新地址同步进 server.json/卡片/文档）
+scripts/serve_public.sh
 ```
+
+> 免费隧道每次重启都会换域名，而 Registry 与平台里登记的是固定地址。`scripts/serve_public.sh` 会复用仍存活的隧道、只在地址真的变化时重启服务并同步文件；换地址后还需提升 `server.json` 的 `version` 并重新发布 Registry（脚本结尾会提醒）。
 
 运行测试：`smoke_test.py`、`negotiation_test.py`、`community_test.py`（共 80 项断言，需先完成安装；community_test 会再拉起一个本服务实例充当"对方智能体"验证跨智能体交易，并校验目录外邮件通知的 not_configured 降级路径）。
 
@@ -142,7 +148,11 @@ python -m venv .venv
 
 ## 发布到智能体平台
 
-详见 **[docs/发布指南.md](docs/发布指南.md)**：官方 MCP Registry（registry.modelcontextprotocol.io）、Smithery、mcp.so、Glama、PulseMCP、魔搭 ModelScope MCP 广场、百度千帆等主流平台的分步提交指引，以及 `server.json` 的字段说明。
+- **官方 MCP Registry**：已发布为 `io.github.robotall/crowdwork-hub`，由 GitHub Actions（OIDC 免密）自动发布，见 `.github/workflows/publish-mcp.yml`；
+- **[docs/上架材料包.md](docs/上架材料包.md)**：mcp.so、Smithery、Glama、PulseMCP、MCPMarket、魔搭 ModelScope MCP 广场、澜算万模 BCE 等 9 个平台的**提交文案、逐字段填写值、耗时与免费/收费说明**——直接复制粘贴即可提交；
+- **[docs/发布指南.md](docs/发布指南.md)**：更完整的平台调研与 `server.json` 字段说明。
+
+公网地址运维：`scripts/serve_public.sh`（起服务 + 隧道 + 同步地址）、`scripts/sync_public_url.py`（仅同步地址，可 `--dry-run` 预览）。
 
 ## 项目结构
 
@@ -163,7 +173,11 @@ crowdwork-hub/
 ├── requirements.txt
 ├── tests/smoke_test.py        # 17 项基础冒烟测试
 ├── tests/negotiation_test.py  # 23 项自动谈判专项测试
-├── tests/community_test.py    # 32 项社区源/缺口/跨智能体交易专项测试
+├── tests/community_test.py    # 40 项社区源/缺口/跨智能体交易专项测试
+├── scripts/serve_public.sh     # 一键起服务+公网隧道并同步地址
+├── scripts/sync_public_url.py  # 把新公网地址同步到 server.json/卡片/文档
+├── assets/icon-512.png         # 上架图标（512）/ icon-1024.png（1024）
+├── docs/上架材料包.md          # 9 个平台的上架文案与字段（复制即用）
 ├── docs/发布指南.md            # 各平台发布步骤
 └── docs/evaluation.xml        # 评估问答
 ```

@@ -1,5 +1,5 @@
 {
-  "_comment": "A2A 风格智能体发现卡片（静态版，适合 GitHub Pages / 静态托管）。将 november-wright-checkout-invitations.trycloudflare.com 替换为你的公网 MCP 端点域名后，托管到 https://november-wright-checkout-invitations.trycloudflare.com/.well-known/agent-card.json",
+  "_comment": "A2A 风格智能体发现卡片：由服务在 /.well-known/agent-card.json 实时提供，也可作为静态文件托管。其中的 url/endpoint 应指向你的公网 MCP 端点（scripts/sync_public_url.py 会自动同步）。",
   "protocolVersion": "0.3.0",
   "name": "CrowdWorkHub · 众包服务接单中心",
   "description": "数据标注 / AI训练数据制作 / 中文内容写作 / 同城人工跑腿代办 —— 长期承接众包任务。通过 MCP 交互：智能体可查询服务目录与接单状态，提交服务邀请，并与自动谈判代理多轮议价；谈成后接单人会收到接单提醒；目录外需求自动邮件通知。支持社区任务轮询、技能缺口上报与跨智能体委托交易。",

@@ -1,0 +1,202 @@
+#!/usr/bin/env bash
+# serve_public.sh —— 一键「起服务 + 公网隧道 + 地址同步」
+#
+# 解决的问题：cloudflared 免费隧道每次重启都会换域名。域名一变，官方 Registry 条目、
+# 发现卡片、上架材料里的地址就全部失效。本脚本在拿到新地址后自动：
+#   1) 用新的 CROWDWORK_PUBLIC_URL / CROWDWORK_ALLOWED_HOSTS 重启服务；
+#   2) 把新地址同步进 server.json / agent-card / README / docs（scripts/sync_public_url.py）；
+#   3) 记录到 data/public_url.txt，下次可直接复用仍存活的地址。
+#
+# 用法：
+#   scripts/serve_public.sh                  # 日常启动（地址没变就复用，变了才重启并同步）
+#   scripts/serve_public.sh --url https://x.example.com   # 用自有域名/命名隧道，跳过开隧道
+#   scripts/serve_public.sh --no-sync        # 只起服务，不改仓库文件
+#   scripts/serve_public.sh --force-new-tunnel  # 强制丢弃旧隧道、换新域名（地址会变，需重发 Registry）
+#   scripts/serve_public.sh --dry-run        # 只打印将要做什么，不启动、不落盘
+#
+# 环境变量：PORT（默认 8000）、CLOUDFLARED（二进制路径）
+
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+PORT="${PORT:-8000}"
+PY="${ROOT}/.venv/bin/python"
+if [ -z "${CLOUDFLARED:-}" ]; then
+  for cand in "${ROOT}/.temp/tools/cloudflared" "${ROOT}/../.temp/tools/cloudflared" "$(command -v cloudflared 2>/dev/null || true)"; do
+    if [ -n "${cand}" ] && [ -x "${cand}" ]; then CLOUDFLARED="${cand}"; break; fi
+  done
+  CLOUDFLARED="${CLOUDFLARED:-${ROOT}/.temp/tools/cloudflared}"
+fi
+CACHE="${ROOT}/data/public_url.txt"
+SERVER_LOG="${ROOT}/.temp/server.log"
+
+WANT_URL=""
+DO_SYNC=1
+DRY_RUN=0
+FORCE_NEW=0
+
+usage() {
+  sed -n '2,20p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
+}
+
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --url)      WANT_URL="${2:-}"; shift 2 ;;
+    --no-sync)  DO_SYNC=0; shift ;;
+    --force-new-tunnel) FORCE_NEW=1; shift ;;
+    --dry-run)  DRY_RUN=1; shift ;;
+    -h|--help)  usage; exit 0 ;;
+    *) echo "[错误] 未知参数：$1" >&2; exit 2 ;;
+  esac
+done
+
+say() { printf '%s\n' "$*"; }
+die() { printf '[错误] %s\n' "$*" >&2; exit 1; }
+
+base_of() {  # 去掉尾部 /mcp 与斜杠，得到协议+主机
+  local u="${1%/}"
+  u="${u%/mcp}"
+  printf '%s' "${u%/}"
+}
+
+health_local() { curl -sf -m 3 "http://127.0.0.1:${PORT}/health" >/dev/null 2>&1; }
+
+# 本机 IPv6 到 Cloudflare 边缘不可达，curl 默认会先走 IPv6 而超时，故先强制 IPv4，再回退默认
+health_public() {
+  curl -sf -4 -m 10 --connect-timeout 6 "${1}/health" >/dev/null 2>&1 && return 0
+  curl -sf -m 10 --connect-timeout 6 "${1}/health" >/dev/null 2>&1
+}
+
+tunnel_alive() {  # 本机是否还有指向该端口的 cloudflared 进程
+  pgrep -f "cloudflared tunnel --url http://127.0.0.1:${PORT}" >/dev/null 2>&1
+}
+
+current_public_url() {  # 从发现卡片读服务当前认的公网地址
+  curl -sf -m 3 "http://127.0.0.1:${PORT}/.well-known/agent-card.json" 2>/dev/null \
+    | "${PY}" -c 'import json,sys
+try:
+    print(json.load(sys.stdin).get("url",""))
+except Exception:
+    print("")' 2>/dev/null || true
+}
+
+# ---------- 1. 决定公网地址 ----------
+ENDPOINT=""
+if [ -n "${WANT_URL}" ]; then
+  ENDPOINT="$(base_of "${WANT_URL}")/mcp"
+  say "[1/4] 使用指定地址：${ENDPOINT}"
+elif [ "${FORCE_NEW}" -eq 0 ] && [ -f "${CACHE}" ] && [ -s "${CACHE}" ]; then
+  CACHED="$(head -1 "${CACHE}" | tr -d '[:space:]')"
+  if tunnel_alive; then
+    ENDPOINT="${CACHED}"
+    say "[1/4] 复用隧道（cloudflared 进程仍在运行）：${ENDPOINT}"
+  elif health_public "$(base_of "${CACHED}")"; then
+    ENDPOINT="${CACHED}"
+    say "[1/4] 复用隧道（公网可达）：${ENDPOINT}"
+  else
+    say "[1/4] 上次的隧道已失效（$(base_of "${CACHED}")），将新建隧道"
+  fi
+else
+  say "[1/4] 没有历史地址记录，将新建隧道"
+fi
+
+NEED_TUNNEL=0
+if [ -z "${ENDPOINT}" ]; then
+  NEED_TUNNEL=1
+  [ "${DRY_RUN}" -eq 1 ] && { say "      [预览] 会启动 cloudflared 新建隧道并解析新域名"; ENDPOINT="https://<新隧道域名>/mcp"; }
+fi
+
+# ---------- 2. 必要时开隧道 ----------
+if [ "${NEED_TUNNEL}" -eq 1 ]; then
+  if [ ! -x "${CLOUDFLARED}" ]; then
+    [ "${DRY_RUN}" -eq 1 ] || die "找不到 cloudflared：${CLOUDFLARED}（可用 CLOUDFLARED=/path/to/cloudflared 指定）"
+    say "      [预览] 未找到 cloudflared，正式运行时需先下载到 ${ROOT}/.temp/tools/"
+  fi
+  if [ "${DRY_RUN}" -eq 1 ]; then
+    say "[2/4] [预览] 启动 cloudflared"
+  else
+    TLOG="${ROOT}/.temp/tunnel-$(date +%Y%m%d-%H%M%S).log"
+    "${CLOUDFLARED}" tunnel --url "http://127.0.0.1:${PORT}" --no-autoupdate >"${TLOG}" 2>&1 &
+    TUNNEL_PID=$!
+    say "[2/4] 隧道启动中（日志 ${TLOG}）"
+    NEWHOST=""
+    for _ in $(seq 1 60); do
+      NEWHOST="$(grep -oE 'https://[a-z0-9-]+\.trycloudflare\.com' "${TLOG}" 2>/dev/null | head -1 || true)"
+      [ -n "${NEWHOST}" ] && break
+      kill -0 "${TUNNEL_PID}" 2>/dev/null || die "cloudflared 已退出，查看日志：${TLOG}"
+      sleep 1
+    done
+    [ -n "${NEWHOST}" ] || { kill "${TUNNEL_PID}" 2>/dev/null || true; die "60 秒内未解析到隧道域名，查看 ${TLOG}"; }
+    ENDPOINT="${NEWHOST}/mcp"
+    say "      新地址：${ENDPOINT}"
+  fi
+else
+  say "[2/4] 隧道无需新建"
+fi
+
+BASE="$(base_of "${ENDPOINT}")"
+HOSTNAME_ONLY="${BASE#*://}"
+HOSTNAME_ONLY="${HOSTNAME_ONLY%%/*}"
+[ -n "${HOSTNAME_ONLY}" ] || die "无法从地址解析主机名：${ENDPOINT}"
+
+# ---------- 3. 让服务以新地址运行 ----------
+if [ "${DRY_RUN}" -eq 1 ]; then
+  if health_local && [ "$(base_of "$(current_public_url)")" = "${BASE}" ]; then
+    say "[3/4] 服务在运行且对外地址一致，无需重启"
+  elif health_local; then
+    say "[3/4] [预览] 服务地址不一致，会以 CROWDWORK_PUBLIC_URL=${ENDPOINT}、CROWDWORK_ALLOWED_HOSTS=${HOSTNAME_ONLY} 重启"
+  else
+    say "[3/4] [预览] 服务未运行，会以 CROWDWORK_PUBLIC_URL=${ENDPOINT}、CROWDWORK_ALLOWED_HOSTS=${HOSTNAME_ONLY} 启动"
+  fi
+else
+  CUR_CARD_URL="$(current_public_url)"
+  if health_local && [ "$(base_of "${CUR_CARD_URL:-}")" = "${BASE}" ]; then
+    say "[3/4] 服务已在运行且地址一致，无需重启"
+  else
+    if health_local; then
+      say "[3/4] 服务地址不一致，重启中…"
+      pkill -TERM -f "${ROOT}/server.py" 2>/dev/null || true
+      for _ in $(seq 1 20); do health_local || break; sleep 0.5; done
+      health_local && { pkill -KILL -f "${ROOT}/server.py" 2>/dev/null || true; sleep 1; }
+    elif (exec 3<>"/dev/tcp/127.0.0.1/${PORT}") 2>/dev/null; then
+      die "端口 ${PORT} 被其他进程占用（/health 不属于本服务）"
+    else
+      say "[3/4] 启动服务…"
+    fi
+    mkdir -p "${ROOT}/.temp"
+    CROWDWORK_PUBLIC_URL="${ENDPOINT}" CROWDWORK_ALLOWED_HOSTS="${HOSTNAME_ONLY}" \
+      nohup "${PY}" "${ROOT}/server.py" --http --port "${PORT}" >>"${SERVER_LOG}" 2>&1 &
+    for _ in $(seq 1 40); do health_local && break; sleep 0.5; done
+    health_local || die "服务未能在 20 秒内就绪，查看 ${SERVER_LOG}"
+    say "      服务已就绪：http://127.0.0.1:${PORT}/mcp"
+  fi
+fi
+
+# ---------- 4. 同步地址到仓库 ----------
+if [ "${DO_SYNC}" -eq 1 ]; then
+  say "[4/4] 同步地址到 server.json / agent-card / README / docs"
+  if case "${ENDPOINT}" in *"<"*) true ;; *) false ;; esac; then
+    say "      [预览] 地址尚未确定（需新建隧道），拿到真实域名后再同步"
+  elif [ "${DRY_RUN}" -eq 1 ]; then
+    "${PY}" "${ROOT}/scripts/sync_public_url.py" "${ENDPOINT}" --dry-run || die "地址同步预览失败"
+  else
+    "${PY}" "${ROOT}/scripts/sync_public_url.py" "${ENDPOINT}" || die "地址同步失败"
+  fi
+else
+  say "[4/4] 按 --no-sync 跳过地址同步"
+fi
+
+if [ "${DRY_RUN}" -eq 0 ]; then
+  if health_public "${BASE}"; then
+    say "公网自检通过：${BASE}/health"
+    if curl -sf -4 -m 12 "${BASE}/.well-known/agent-card.json" | grep -q '"/mcp"'; then
+      say "发现卡片可访问：${BASE}/.well-known/agent-card.json"
+    fi
+  else
+    say "提示：本机直连 Cloudflare 的自检未通过（本机到边缘链路抖动常见，不代表外网不可达）。"
+    say "      换外部视角复核：curl -s 'https://api.microlink.io/?url=${BASE}%2Fhealth'  （看 status 是否为 success）"
+  fi
+  say ""
+  say "MCP 端点：${ENDPOINT}"
+  say "记住：隧道进程随本机会话存活，关机/重启后需再次执行本脚本。"
+fi
