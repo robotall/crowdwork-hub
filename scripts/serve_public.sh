@@ -76,10 +76,12 @@ server_pid_on_port() {  # 监听该端口的进程 PID（server.py 常以相对�
   fi
 }
 
-# 本机 IPv6 到 Cloudflare 边缘不可达，curl 默认会先走 IPv6 而超时，故先强制 IPv4，再回退默认
+# 健康检查必须认「我们服务的响应体」：任何 Cloudflare 主机对陌生路径都会应答（重定向/405/522），
+# 只看 HTTP 状态码会把 api.trycloudflare.com 之类的地址误判成可用隧道
+# （本机 IPv6 到边缘不可达，故先强制 IPv4，再回退默认）
 health_public() {
-  curl -sf -4 -m 10 --connect-timeout 6 "${1}/health" >/dev/null 2>&1 && return 0
-  curl -sf -m 10 --connect-timeout 6 "${1}/health" >/dev/null 2>&1
+  curl -s -4 -m 10 --connect-timeout 6 "${1}/health" 2>/dev/null | grep -q '"crowdwork-hub"' && return 0
+  curl -s -m 10 --connect-timeout 6 "${1}/health" 2>/dev/null | grep -q '"crowdwork-hub"'
 }
 
 tunnel_alive() {  # 本机是否还有指向该端口的 cloudflared 进程
@@ -128,20 +130,43 @@ if [ "${NEED_TUNNEL}" -eq 1 ]; then
     say "      [预览] 未找到 cloudflared，正式运行时需先下载到 ${ROOT}/.temp/tools/"
   fi
   if [ "${DRY_RUN}" -eq 1 ]; then
-    say "[2/4] [预览] 启动 cloudflared"
+    say "[2/4] [预览] 启动 cloudflared（最多重试 3 次）"
   else
-    TLOG="${ROOT}/.temp/tunnel-$(date +%Y%m%d-%H%M%S).log"
-    "${CLOUDFLARED}" tunnel --url "http://127.0.0.1:${PORT}" --no-autoupdate >"${TLOG}" 2>&1 &
-    TUNNEL_PID=$!
-    say "[2/4] 隧道启动中（日志 ${TLOG}）"
+    # 新版 cloudflared (2025.11+) 把域名打印在「created」提示后的下一行框里，旧版在同行；
+    # 两种都兼容：先确认出现 created 标记，再取日志中非 api/www 的 trycloudflare 域名
     NEWHOST=""
-    for _ in $(seq 1 60); do
-      NEWHOST="$(grep -oE 'https://[a-z0-9-]+\.trycloudflare\.com' "${TLOG}" 2>/dev/null | head -1 || true)"
+    for attempt in 1 2 3 4; do
+      TLOG="${ROOT}/.temp/tunnel-$(date +%Y%m%d-%H%M%S)-try${attempt}.log"
+      # 前两次走默认 QUIC（本机上午成功过）；后两次换 http2（TCP 抗丢包更强）
+      if [ "${attempt}" -le 2 ]; then
+        EXTRA=(--edge-ip-version 4)
+      else
+        EXTRA=(--edge-ip-version 4 --protocol http2)
+      fi
+      say "[2/4] 隧道启动中（第 ${attempt}/4 次，${EXTRA[*]}，日志 ${TLOG}）"
+      "${CLOUDFLARED}" tunnel --url "http://127.0.0.1:${PORT}" --no-autoupdate "${EXTRA[@]}" \
+        >"${TLOG}" 2>&1 &
+      TUNNEL_PID=$!
+      for _ in $(seq 1 60); do
+        if grep -q "Your quick Tunnel has been created" "${TLOG}" 2>/dev/null; then
+          NEWHOST="$(grep -oE 'https://[a-z0-9-]+\.trycloudflare\.com' "${TLOG}" 2>/dev/null \
+            | grep -vE 'https://(api|www)\.trycloudflare\.com' | tail -1 || true)"
+          [ -n "${NEWHOST}" ] && break
+        fi
+        kill -0 "${TUNNEL_PID}" 2>/dev/null || break
+        sleep 1
+      done
+      if [ -n "${NEWHOST}" ]; then
+        sleep 4  # 拿到域名后先观察几秒，quic datagram 抖动会让刚建好的隧道几秒内退出
+        kill -0 "${TUNNEL_PID}" 2>/dev/null || { say "      隧道创建后很快退出，查看 ${TLOG}"; NEWHOST=""; }
+      fi
       [ -n "${NEWHOST}" ] && break
-      kill -0 "${TUNNEL_PID}" 2>/dev/null || die "cloudflared 已退出，查看日志：${TLOG}"
-      sleep 1
+      say "      第 ${attempt} 次未建立可用隧道，参见 ${TLOG}"
+      pkill -TERM -P "${TUNNEL_PID}" 2>/dev/null || true
+      kill -TERM "${TUNNEL_PID}" 2>/dev/null || true
+      sleep 2
     done
-    [ -n "${NEWHOST}" ] || { kill "${TUNNEL_PID}" 2>/dev/null || true; die "60 秒内未解析到隧道域名，查看 ${TLOG}"; }
+    [ -n "${NEWHOST}" ] || die "4 次尝试均未建立可用隧道（本机到 Cloudflare 边缘链路抖动），稍后重跑本脚本即可。"
     ENDPOINT="${NEWHOST}/mcp"
     say "      新地址：${ENDPOINT}"
   fi

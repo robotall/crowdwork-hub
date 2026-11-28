@@ -1,15 +1,15 @@
 {
-  "profile_version": "1.3.0",
-  "display_name": "（示例）星辰接单工作室",
+  "profile_version": "1.4.0",
+  "display_name": "星辰接单工作室",
   "headline": "数据标注 / AI训练数据制作 / 中文内容写作 / 同城人工跑腿代办 —— 长期承接众包任务",
   "location": "中国大陆",
   "timezone": "Asia/Shanghai",
   "contact": {
-    "email": "your-work-email@example.com",
-    "wechat": "your-wechat-id",
+    "email": "284206493@qq.com",
+    "wechat": "",
     "phone": "",
     "preferred_channel": "email",
-    "note": "以上为示例占位信息，发布前请替换为你的真实联系方式。建议使用专用工作邮箱/微信号，避免个人生活号被公开抓取。"
+    "note": "请优先通过邮箱联系；微信号暂不公开。"
   },
   "availability": {
     "status": "available",
@@ -49,7 +49,7 @@
       "description": "按贵方标注规范完成文本分类、实体抽取、意图识别、多轮对话质量打标等任务，支持自定义标注平台。",
       "pricing": {
         "model": "按件计价",
-        "unit_price": "0.5-3 元/条（视复杂度）",
+        "unit_price": "0.1-1 元/条（视复杂度）",
         "notes": "1 万条以上可议价，长期合作有阶梯折扣"
       },
       "delivery_time": "500-2000 条/天",
@@ -86,8 +86,8 @@
       "title": "中文文案与新媒体内容",
       "description": "产品文案、公众号/小红书图文、短视频脚本、文档改写与校对，可按甲方风格指南执行。",
       "pricing": {
-        "model": "按篇/按字数",
-        "unit_price": "50-300 元/篇 或 0.1-0.3 元/字",
+        "model": "按篇",
+        "unit_price": "5-20 元/篇（视篇幅与题材）",
         "notes": "含 2 次免费修改"
       },
       "delivery_time": "1-3 天/篇",

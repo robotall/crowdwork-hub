@@ -13,7 +13,7 @@
   </qa_pair>
   <qa_pair>
     <question>文本标注服务的计价方式是什么？量大有优惠吗？</question>
-    <answer>按件计价，0.5-3 元/条（视复杂度），1 万条以上可议价，长期合作有阶梯折扣；交付速度 500-2000 条/天。来源：list_services 中 svc-text-annotation。</answer>
+    <answer>按件计价，0.1-1 元/条（视复杂度），1 万条以上可议价，长期合作有阶梯折扣；交付速度 500-2000 条/天。来源：list_services 中 svc-text-annotation。</answer>
   </qa_pair>
   <qa_pair>
     <question>如果忘记了已经提交过邀请，又用同样内容再提交一次会怎样？</question>
