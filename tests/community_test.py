@@ -91,6 +91,8 @@ async def main() -> None:
                 res = await session.call_tool("import_task_as_invitation", {"task_id": eng_task["task_id"]})
                 d = json.loads(res.content[0].text)
                 check("社区任务导入为邀请", d.get("imported") is True and d.get("invitation_id", "").startswith("inv-"))
+                notified = d.get("owner_notified") or {}
+                check("导入任务同样触发邮件通知（未配置时降级记录）", notified.get("channel") == "email" and notified.get("status") == "not_configured", str(notified)[:150])
                 gap = d.get("skill_gap") or {}
                 check("英语任务被判定能力缺口并上报", "英语" in (gap.get("uncovered_keywords") or []) or gap.get("missing_skills"), str(gap)[:200])
                 inv_eng = d["invitation_id"]

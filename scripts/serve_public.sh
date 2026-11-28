@@ -11,6 +11,7 @@
 #   scripts/serve_public.sh                  # 日常启动（地址没变就复用，变了才重启并同步）
 #   scripts/serve_public.sh --url https://x.example.com   # 用自有域名/命名隧道，跳过开隧道
 #   scripts/serve_public.sh --no-sync        # 只起服务，不改仓库文件
+#   scripts/serve_public.sh --restart        # 地址不变也重启服务（改了 server.py 后用）
 #   scripts/serve_public.sh --force-new-tunnel  # 强制丢弃旧隧道、换新域名（地址会变，需重发 Registry）
 #   scripts/serve_public.sh --dry-run        # 只打印将要做什么，不启动、不落盘
 #
@@ -34,6 +35,7 @@ WANT_URL=""
 DO_SYNC=1
 DRY_RUN=0
 FORCE_NEW=0
+FORCE_RESTART=0
 
 usage() {
   sed -n '2,20p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
@@ -43,6 +45,7 @@ while [ $# -gt 0 ]; do
   case "$1" in
     --url)      WANT_URL="${2:-}"; shift 2 ;;
     --no-sync)  DO_SYNC=0; shift ;;
+    --restart)  FORCE_RESTART=1; shift ;;
     --force-new-tunnel) FORCE_NEW=1; shift ;;
     --dry-run)  DRY_RUN=1; shift ;;
     -h|--help)  usage; exit 0 ;;
@@ -59,7 +62,19 @@ base_of() {  # 去掉尾部 /mcp 与斜杠，得到协议+主机
   printf '%s' "${u%/}"
 }
 
-health_local() { curl -sf -m 3 "http://127.0.0.1:${PORT}/health" >/dev/null 2>&1; }
+health_local() {  # 只认本服务的 /health，避免把占用同端口的其他程序当成自己
+  curl -sf -m 3 "http://127.0.0.1:${PORT}/health" 2>/dev/null | grep -q '"crowdwork-hub"'
+}
+
+server_pid_on_port() {  # 监听该端口的进程 PID（server.py 常以相对路径启动，按进程名匹配会漏）
+  if command -v ss >/dev/null 2>&1; then
+    ss -ltnpH "sport = :${PORT}" 2>/dev/null | grep -oE 'pid=[0-9]+' | head -1 | cut -d= -f2
+  elif command -v lsof >/dev/null 2>&1; then
+    lsof -tiTCP:"${PORT}" -sTCP:LISTEN 2>/dev/null | head -1
+  else
+    pgrep -f "server.py --http --port ${PORT}" 2>/dev/null | head -1
+  fi
+}
 
 # 本机 IPv6 到 Cloudflare 边缘不可达，curl 默认会先走 IPv6 而超时，故先强制 IPv4，再回退默认
 health_public() {
@@ -141,7 +156,7 @@ HOSTNAME_ONLY="${HOSTNAME_ONLY%%/*}"
 
 # ---------- 3. 让服务以新地址运行 ----------
 if [ "${DRY_RUN}" -eq 1 ]; then
-  if health_local && [ "$(base_of "$(current_public_url)")" = "${BASE}" ]; then
+  if health_local && [ "${FORCE_RESTART}" -eq 0 ] && [ "$(base_of "$(current_public_url)")" = "${BASE}" ]; then
     say "[3/4] 服务在运行且对外地址一致，无需重启"
   elif health_local; then
     say "[3/4] [预览] 服务地址不一致，会以 CROWDWORK_PUBLIC_URL=${ENDPOINT}、CROWDWORK_ALLOWED_HOSTS=${HOSTNAME_ONLY} 重启"
@@ -150,14 +165,19 @@ if [ "${DRY_RUN}" -eq 1 ]; then
   fi
 else
   CUR_CARD_URL="$(current_public_url)"
-  if health_local && [ "$(base_of "${CUR_CARD_URL:-}")" = "${BASE}" ]; then
+  if health_local && [ "${FORCE_RESTART}" -eq 0 ] && [ "$(base_of "${CUR_CARD_URL:-}")" = "${BASE}" ]; then
     say "[3/4] 服务已在运行且地址一致，无需重启"
   else
     if health_local; then
-      say "[3/4] 服务地址不一致，重启中…"
-      pkill -TERM -f "${ROOT}/server.py" 2>/dev/null || true
+      OLD_PID="$(server_pid_on_port)"
+      say "[3/4] 重启服务（PID ${OLD_PID:-未知}）…"
+      [ -n "${OLD_PID}" ] && kill -TERM "${OLD_PID}" 2>/dev/null || true
       for _ in $(seq 1 20); do health_local || break; sleep 0.5; done
-      health_local && { pkill -KILL -f "${ROOT}/server.py" 2>/dev/null || true; sleep 1; }
+      if health_local && [ -n "${OLD_PID}" ]; then
+        kill -KILL "${OLD_PID}" 2>/dev/null || true
+        sleep 1
+      fi
+      health_local && die "旧服务未停止（PID ${OLD_PID}），请手动处理后重试"
     elif (exec 3<>"/dev/tcp/127.0.0.1/${PORT}") 2>/dev/null; then
       die "端口 ${PORT} 被其他进程占用（/health 不属于本服务）"
     else

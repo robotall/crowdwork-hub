@@ -4,7 +4,7 @@
 > 发布到 MCP 工具平台后，任何智能体都能**找到你、查看你的服务目录与接单状态、提交众包服务邀请，并与你的自动谈判代理多轮议价**；
 > 谈出最高可得报酬后，服务器会**主动提醒你接单**（应用内通知 + 桌面通知）。
 > v1.2 新增：**主动轮询国内外智能体社区捞任务**、**技能缺口自动判断上报**、**跨智能体沟通谈判与交易**；
-> v1.3 新增：**目录外需求邮件兜底**（不在服务目录内的需求直接发到你邮箱）、**上架材料包**（9 个平台的提交文案与字段）、**公网地址一键同步脚本**。
+> v1.3 新增：**任务邮件必达**（每条经 MCP 收到的任务都发邮件，不论是否在服务目录内、最终接不接）、**上架材料包**（9 个平台的提交文案与字段）、**公网地址一键同步脚本**。
 
 **English TL;DR**: A personal crowdsourcing intake hub as an MCP server. Any agent can discover the provider, browse services, submit invitations, and bargain via an **automated negotiation agent**. v1.2 adds: proactive task sourcing from agent communities, automatic skill-gap detection with confirmation workflow, and peer-agent delegation & trading (find other agents, delegate tasks, auto-negotiate as buyer). v1.3 adds email fallback for out-of-catalog requests and a listing kit for 9 directories. stdio + Streamable HTTP, A2A-style discovery card included.
 
@@ -19,7 +19,7 @@
 3. **会谈判**：`send_invitation` 提交邀请后，委托方智能体可与你的**自动谈判代理**多轮议价（`negotiate_start/respond/status`）：以服务档案中的目标价倍率为锚抬价，按递减让步曲线向底价收敛，**底价绝不外泄**，轮次封顶防磨单；
 4. **再提醒**：谈判达成后写入接单提醒（`list_notifications` 查看）并尽力触发桌面通知（notify-send），**接不接仍由你决定**；
 5. **不骚扰**：同一联系方式每天最多 5 条、24 小时内重复邀请自动去重；
-6. **目录外不漏接**：不在服务目录内的需求（含「同城跑腿/代办」等别名可自动归到人工跑腿类）会标记 `out_of_catalog`，并**发邮件到你指定的 QQ 邮箱**（含委托方联系方式与预算），由你看邮件后决定是否接单；
+6. **每单必达邮件**：任何经 MCP 收到的任务（目录内、目录外一视同仁）都会先落库、再**发一封邮件到你的 QQ 邮箱**，含任务描述、预算、委托方联系方式与 `invitation_id`；目录外需求额外标记 `out_of_catalog`（含「同城跑腿/代办」等别名可自动归到人工跑腿类）。**接或不接都不影响这封邮件**；
 7. **主动找活**：可配置社区任务源（RSS/JSON 接口/GitHub issues/本地文件），HTTP 部署下后台自动轮询，新任务入池并推送提醒，看中即 `import_task_as_invitation` 导入谈判；
 8. **能力自知**：收到或导入的任务会自动比对技能档案，发现**目前不具备的能力**即生成待确认缺口记录（外包/自学/婉拒），谈判成交提醒也会附带缺口警告；
 9. **会外包**：`discover_peer_agents` 搜索官方 MCP 注册表找对端智能体，登记后 `delegate_task_to_peer` 把任务委托出去并**以买方策略自动谈判**（低于预算上限即成交），交易全程可跟踪。
@@ -31,7 +31,7 @@
 | `get_profile` | 获取接单人档案（身份/技能/联系方式） | 所有智能体 |
 | `list_services` | 分页查询服务目录，支持按分类过滤 | 所有智能体 |
 | `check_availability` | 查询接单状态、每周容量、响应时长 | 所有智能体 |
-| `send_invitation` | 提交众包服务邀请（返回 invitation_id） | 委托方智能体 |
+| `send_invitation` | 提交众包服务邀请（返回 invitation_id；接单人即刻收到邮件通知） | 委托方智能体 |
 | `negotiate_start` | 对邀请开启自动谈判，提交初始报价 | 委托方智能体 |
 | `negotiate_respond` | 谈判应答：新出价（offer）或接受要价（accept） | 委托方智能体 |
 | `negotiate_status` | 查询谈判进度、当前要价与成交价 | 委托方智能体 |
@@ -74,7 +74,7 @@ scripts/serve_public.sh
 
 > 免费隧道每次重启都会换域名，而 Registry 与平台里登记的是固定地址。`scripts/serve_public.sh` 会复用仍存活的隧道、只在地址真的变化时重启服务并同步文件；换地址后还需提升 `server.json` 的 `version` 并重新发布 Registry（脚本结尾会提醒）。
 
-运行测试：`smoke_test.py`、`negotiation_test.py`、`community_test.py`（共 80 项断言，需先完成安装；community_test 会再拉起一个本服务实例充当"对方智能体"验证跨智能体交易，并校验目录外邮件通知的 not_configured 降级路径）。
+运行测试：`smoke_test.py`、`negotiation_test.py`、`community_test.py`（共 84 项断言，需先完成安装；community_test 会再拉起一个本服务实例充当"对方智能体"验证跨智能体交易，并校验任务邮件通知的 not_configured 降级路径）。
 
 ## 自动谈判怎么工作
 
@@ -114,7 +114,7 @@ scripts/serve_public.sh
 
 **可选访问令牌**：启动前设置环境变量 `CROWDWORK_TOKEN=你的令牌`，HTTP 模式下 `/mcp` 将要求 `Authorization: Bearer 令牌` 或 `?token=令牌`；发现端点（agent-card/health）保持公开。
 
-**目录外需求邮件通知**：把 `mail_settings.example.json` 复制为 `data/mail_settings.json` 并填入 QQ 邮箱 SMTP 授权码（QQ 邮箱→设置→账号→开启 SMTP 并生成授权码，**不是 QQ 密码**），或用环境变量 `CROWDWORK_SMTP_USER` / `CROWDWORK_SMTP_AUTH_CODE` 配置。未配置时降级为站内提醒 + `data/mail_outbox.json` 台账（not_configured）。
+**任务邮件通知（所有任务）**：把 `mail_settings.example.json` 复制为 `data/mail_settings.json` 并填入 QQ 邮箱 SMTP 授权码（QQ 邮箱→设置→账号→开启 SMTP 并生成授权码，**不是 QQ 密码**），或用环境变量 `CROWDWORK_SMTP_USER` / `CROWDWORK_SMTP_AUTH_CODE` 配置。每条经 MCP 收到的任务（含社区任务导入）都会发信并发站内提醒，未配置时降级为站内提醒 + `data/mail_outbox.json` 台账（not_configured）；单日发信超过 `CROWDWORK_MAIL_DAILY_CAP`（默认 100 封）时记为 throttled，仅保留站内提醒，防止任务洪水把邮箱打成垃圾源。
 
 ## 配置项（环境变量）
 
@@ -130,14 +130,15 @@ scripts/serve_public.sh
 | `CROWDWORK_SMTP_PORT` | SMTP 端口 | `465`（SSL） |
 | `CROWDWORK_SMTP_USER` | 发件邮箱 | 空（读 `data/mail_settings.json`） |
 | `CROWDWORK_SMTP_AUTH_CODE` | 邮箱 SMTP 授权码 | 空（读本地配置，不会外泄） |
-| `CROWDWORK_MAIL_TO` | 目录外需求接收邮箱 | 空（读本地 `data/mail_settings.json`） |
+| `CROWDWORK_MAIL_TO` | 任务通知接收邮箱 | 空（读本地 `data/mail_settings.json`） |
+| `CROWDWORK_MAIL_DAILY_CAP` | 每日最多发送通知邮件数（超出转站内提醒） | `100` |
 | `CROWDWORK_PUBLIC_URL` | 对外公网地址（写进发现卡片；隧道/域名切换时改这里） | 空（用 `http://host:port`） |
 | `CROWDWORK_ALLOWED_HOSTS` | 允许的 Host 白名单（逗号分隔，防 DNS 重绑定误伤） | 空（仅本机） |
 
 ## 数据与隐私
 
 - 你的档案在本地 `profile.json`，邀请/提醒/任务池/交易等数据全部存在本地 `data/` 目录，**不经过任何第三方**；
-- 目录外需求会通过 QQ 邮箱 SMTP 发邮件通知你（收件地址默认 `284206493@qq.com`）；邮箱授权码只存在本地 `data/mail_settings.json`（已 gitignore、权限 600），不写入代码、日志与仓库；
+- 每条经 MCP 收到的任务都会通过 QQ 邮箱 SMTP 发邮件通知你（收件地址默认 `284206493@qq.com`），与是否在服务目录内、最终是否接单无关；邮箱授权码只存在本地 `data/mail_settings.json`（已 gitignore、权限 600），不写入代码、日志与仓库；
 - 发件台账 `data/mail_outbox.json` 记录每次通知的状态与错误（不含授权码），可审计；
 - 社区任务源默认只带一个本地示例源与一个停用的 GitHub issues 模板；接入真实社区请用 `add_task_source` 配置（RSS/JSON 接口均可）；
 - 跨智能体交易由你预设的买方策略自动执行，但预算上限（`budget_cap_ratio`）可控制风险，交易记录全程留痕可审计；
@@ -188,4 +189,4 @@ crowdwork-hub/
 - 传输：stdio + Streamable HTTP（SSE 已弃用，未采用）
 - 工具返回结构化输出（structuredContent）+ 可操作错误信息，便于 LLM 自主纠错
 
-
+> AI生成

@@ -36,7 +36,7 @@ from typing import Any
 from mcp.server.mcpserver import MCPServer
 from mcp.types import ToolAnnotations
 
-SERVER_VERSION = "1.3.1"
+SERVER_VERSION = "1.3.2"
 BASE_DIR = Path(__file__).resolve().parent
 PROFILE_PATH = Path(os.environ.get("CROWDWORK_PROFILE", BASE_DIR / "profile.json"))
 DATA_DIR = Path(os.environ.get("CROWDWORK_DATA_DIR", BASE_DIR / "data"))
@@ -59,6 +59,8 @@ ALLOWED_HOSTS = [
 ]
 
 MAX_INVITATIONS_PER_CONTACT_PER_DAY = 5
+# 每日发信上限：任务洪水时保护邮箱不被判为垃圾源（可用环境变量调整）
+MAIL_DAILY_CAP = int(os.environ.get("CROWDWORK_MAIL_DAILY_CAP", "100") or 100)
 VALID_INVITATION_STATUSES = ("new", "negotiating", "negotiated", "read", "accepted", "declined")
 NEGOTIATION_STATES = ("open", "agreed", "no_deal", "cancelled")
 VALID_UPDATE_STATUSES = ("read", "accepted", "declined")
@@ -206,7 +208,7 @@ def _desktop_notify(title: str, message: str) -> None:
 
 
 # ---------------------------------------------------------------------------
-# 目录外服务需求：邮件通知（QQ 邮箱 SMTP，授权码鉴权）
+# 任务邮件通知：每条经 MCP 收到的任务都发信（QQ 邮箱 SMTP，授权码鉴权，与是否接单无关）
 # ---------------------------------------------------------------------------
 
 SERVICE_ALIASES = {
@@ -250,6 +252,23 @@ def _load_mail_config() -> dict[str, Any]:
     return cfg
 
 
+_mail_quota_lock = threading.Lock()
+_mail_quota: dict[str, Any] = {"day": None, "count": 0}
+
+
+def _mail_quota_available() -> bool:
+    """当日发信额度（进程内计数，按 UTC 日切换）。"""
+    today = _utcnow().date()
+    with _mail_quota_lock:
+        if _mail_quota["day"] != today:
+            _mail_quota["day"] = today
+            _mail_quota["count"] = 0
+        if _mail_quota["count"] >= MAIL_DAILY_CAP:
+            return False
+        _mail_quota["count"] += 1
+        return True
+
+
 def _append_mail_record(record: dict[str, Any]) -> None:
     with _file_lock:
         items = _load_json_list(MAIL_OUTBOX_PATH)
@@ -273,6 +292,15 @@ def _send_email_async(subject: str, body: str) -> dict[str, Any]:
         record["error"] = "未配置 SMTP：请在 data/mail_settings.json 或环境变量中设置用户名与授权码。"
         _append_mail_record(record)
         return {"sent": False, "status": "not_configured", "to": cfg.get("to_addr")}
+
+    if not _mail_quota_available():
+        record["status"] = "throttled"
+        record["error"] = (
+            f"今日发信已达上限（{MAIL_DAILY_CAP} 封），本条仅记台账；"
+            f"可用环境变量 CROWDWORK_MAIL_DAILY_CAP 调整。"
+        )
+        _append_mail_record(record)
+        return {"sent": False, "status": "throttled", "to": cfg.get("to_addr")}
 
     def _run() -> None:
         try:
@@ -318,42 +346,110 @@ def _match_service_for_category(profile: dict[str, Any], category: str) -> dict[
     return None
 
 
-def _handle_out_of_catalog(invitation: dict[str, Any], profile: dict[str, Any]) -> dict[str, Any] | None:
-    """目录外服务需求：应用内提醒 + 邮件通知接单人。调用方需持有 _file_lock。"""
+def _is_out_of_catalog(invitation: dict[str, Any], profile: dict[str, Any]) -> bool:
+    """任务是否超出服务目录（按 service_id 与分类别名判断）。纯判断，无副作用。"""
     task = invitation.get("task", {}) or {}
     sid = task.get("service_id")
     if sid and any(s.get("id") == sid for s in profile.get("services", []) or []):
-        return None
-    if _match_service_for_category(profile, task.get("category", "")):
-        return None
+        return False
+    return _match_service_for_category(profile, task.get("category", "")) is None
+
+
+def _notify_task_received(
+    invitation: dict[str, Any],
+    profile: dict[str, Any],
+    out_of_catalog: bool,
+    gap: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """每一条通过 MCP 收到的任务都发邮件并写站内提醒——与「接不接」无关。
+
+    覆盖目录内任务、目录外任务、带能力缺口的任务三种情形。
+    调用方需持有 _file_lock。
+    """
+    task = invitation.get("task", {}) or {}
     requester = invitation.get("requester", {}) or {}
     budget = invitation.get("budget", {}) or {}
-    subject = f"【CrowdWorkHub】目录外服务需求：{task.get('title', '未命名')[:60]}"
+    availability = profile.get("availability", {}) or {}
+    title = task.get("title") or "未命名任务"
+    invitation_id = invitation.get("invitation_id")
+
+    svc = _match_service_for_category(profile, task.get("category", ""))
+    if svc:
+        pricing = svc.get("pricing", {}) or {}
+        catalog_line = (
+            f"是 —— 匹配服务「{svc.get('title') or svc.get('category')}」，"
+            f"报价参考 {pricing.get('unit_price', '见档案')}"
+        )
+        if svc.get("min_order"):
+            catalog_line += f"，起订 {svc['min_order']}"
+        if svc.get("delivery_time"):
+            catalog_line += f"，交付能力 {svc['delivery_time']}"
+    else:
+        catalog_line = "否 —— 超出当前服务目录，需你判断是否扩展能力或婉拒"
+
+    amount = budget.get("amount")
+    budget_line = (
+        f"{amount:g} {budget.get('currency', 'CNY')}" if amount is not None else "未定（详见任务描述）"
+    )
+    gap_line = ""
+    if gap:
+        missing = "、".join(gap.get("missing_skills") or gap.get("uncovered_keywords") or [])
+        if missing:
+            gap_line = (
+                f"\n技能提示：任务涉及你目前不具备的能力（{missing}），已登记待确认，"
+                f"可用 resolve_skill_gap 决定外包/自学/婉拒。"
+            )
+
+    subject = f"【CrowdWorkHub】新任务：{title[:40]}" + ("（目录外）" if out_of_catalog else "（目录内）")
     body = (
-        f"收到一条不在服务目录内的需求，请确认是否接单：\n\n"
-        f"任务：{task.get('title', '')}\n"
+        f"收到一条通过 MCP 提交的任务。无论你最终接还是不接，这封通知都会发出。\n\n"
+        f"任务：{title}\n"
         f"分类：{task.get('category', '未知')}\n"
-        f"描述：{task.get('description', '')[:800]}\n\n"
+        f"在服务目录内：{catalog_line}\n"
+        f"描述：{(task.get('description') or '')[:800]}\n\n"
+        f"预算：{budget_line}\n"
+        f"预估工时：{task.get('estimated_hours') if task.get('estimated_hours') is not None else '未填写'}\n"
+        f"截止：{task.get('deadline') or '未定'}\n\n"
         f"委托方：{requester.get('name', '未知')}\n"
         f"联系方式：{requester.get('contact', '未提供')}\n"
-        f"预算：{budget.get('amount') if budget.get('amount') is not None else '未定'} {budget.get('currency', 'CNY')}\n"
-        f"截止：{task.get('deadline') or '未定'}\n"
-        f"invitation_id：{invitation.get('invitation_id')}\n"
-        f"收到时间：{invitation.get('created_at')}\n\n"
-        f"处理建议：若可承接，请在 profile.json 的 services 中新增对应服务并回复对方；"
-        f"若不适合，调用 update_invitation_status(status=declined) 婉拒。\n"
+        f"invitation_id：{invitation_id}\n"
+        f"来源：{invitation.get('source', 'mcp')}\n"
+        f"收到时间：{invitation.get('created_at')}\n"
+        f"当前接单状态：{availability.get('status', 'unknown')}"
+        f"（{availability.get('avg_response_time', '响应时间未设')}，"
+        f"每周可投入 {availability.get('weekly_capacity_hours', '—')} 小时）"
+        f"{gap_line}\n\n"
+        f"对方的自动议价：委托方智能体可调用 negotiate_start 与你方谈判代理多轮议价（底价保密，不对外返回）。\n\n"
+        f"你的决定（不必回邮件）：\n"
+        f"  · 接受：update_invitation_status(invitation_id=\"{invitation_id}\", status=\"accepted\")\n"
+        f"  · 婉拒：update_invitation_status(invitation_id=\"{invitation_id}\", status=\"declined\")\n"
+        f"  · 直接联系委托方：{requester.get('contact', '未提供')}\n\n"
         f"—— CrowdWorkHub 自动通知"
     )
     mail_result = _send_email_async(subject, body)
+    status = mail_result.get("status")
+
+    ntype = "out_of_catalog" if out_of_catalog else "new_invitation"
+    if out_of_catalog:
+        head = "📧 目录外任务（已邮件通知）"
+        hint = "该任务不在服务目录内，请确认是否承接。"
+    else:
+        head = "📧 新任务（已邮件通知）"
+        hint = "该任务属于现有服务范围，接或不接由你决定。"
+    if status == "not_configured":
+        hint += "（SMTP 未配置，仅站内提醒）"
+    elif status == "throttled":
+        hint += "（今日发信已超上限，仅站内提醒）"
+
     _append_notification(
         invitation,
-        "out_of_catalog",
-        "📧 目录外服务需求（已通知邮箱）",
-        f"任务「{task.get('title', '')}」（分类：{task.get('category', '未知')}）不在服务目录内，"
-        f"已按配置通知接单人邮箱（邮件状态：{mail_result.get('status')}）。"
-        f"invitation_id={invitation.get('invitation_id')}。请看邮件确认是否接单。",
+        ntype,
+        head,
+        f"任务「{title}」（分类：{task.get('category', '未知')}，预算：{budget_line}），"
+        f"委托方 {requester.get('name', '未知')}。{hint}"
+        f"邮件状态：{status}；invitation_id={invitation_id}。",
     )
-    return {"mail_status": mail_result.get("status")}
+    return {"mail_status": status, "mail_to": mail_result.get("to")}
 
 
 # ---------------------------------------------------------------------------
@@ -1107,7 +1203,8 @@ def check_availability() -> dict[str, Any]:
     description=(
         "向接单人提交一条众包服务邀请（任务委托意向）。必填：requester_name（委托方名称）、"
         "requester_contact（回复邮箱/微信等）、task_title（任务标题）、task_description（任务描述）。"
-        "建议提供 budget_amount/budget_currency、deadline、estimated_hours。提交后返回 invitation_id 供跟踪。"
+        "建议提供 budget_amount/budget_currency、deadline、estimated_hours。提交后返回 invitation_id 供跟踪；"
+        "接单人会在收到任务时立即收到邮件通知（无论其最终是否接单），请勿重复提交相同邀请。"
         " / Send a crowdsourcing service invitation to the provider. Returns an invitation_id for follow-up."
     ),
     annotations=ToolAnnotations(
@@ -1207,7 +1304,8 @@ def send_invitation(
         invitations.append(invitation)
         save_invitations(invitations)
         gap = _analyze_skill_gap(invitation, profile)
-        ooc = _handle_out_of_catalog(invitation, profile)
+        out_of_catalog = _is_out_of_catalog(invitation, profile)
+        mail = _notify_task_received(invitation, profile, out_of_catalog, gap)
 
     availability = profile.get("availability", {})
     contact = profile.get("contact", {})
@@ -1237,14 +1335,17 @@ def send_invitation(
             "uncovered_keywords": gap["uncovered_keywords"],
             "hint": "任务需要接单人目前不具备的能力，已上报待确认；可调用 resolve_skill_gap 决定外包/自学/婉拒。",
         }
-    if ooc:
-        result["out_of_catalog"] = True
+    result["out_of_catalog"] = out_of_catalog
+    if out_of_catalog:
         result["out_of_catalog_note"] = (
             "该需求不在接单人现有服务目录内，已通过邮件与站内提醒通知接单人确认是否接单；"
             "确认结果将按平均响应时间回复。"
         )
-    else:
-        result["out_of_catalog"] = False
+    result["owner_notified"] = {
+        "channel": "email",
+        "status": mail.get("mail_status"),
+        "note": "接单人已按配置收到任务通知邮件（与是否接单无关）。",
+    }
     return result
 
 
@@ -1820,7 +1921,8 @@ def import_task_as_invitation(task_id: str) -> dict[str, Any]:
         invitations.append(invitation)
         save_invitations(invitations)
         gap = _analyze_skill_gap(invitation, profile)
-        ooc = _handle_out_of_catalog(invitation, profile)
+        out_of_catalog = _is_out_of_catalog(invitation, profile)
+        mail = _notify_task_received(invitation, profile, out_of_catalog, gap)
         task["imported"] = True
         task["imported_invitation_id"] = invitation["invitation_id"]
         _atomic_write_json(TASK_FEED_PATH, feed)
@@ -1839,11 +1941,14 @@ def import_task_as_invitation(task_id: str) -> dict[str, Any]:
             "missing_skills": gap["missing_skills"],
             "uncovered_keywords": gap["uncovered_keywords"],
         }
-    if ooc:
-        result["out_of_catalog"] = True
+    result["out_of_catalog"] = out_of_catalog
+    if out_of_catalog:
         result["out_of_catalog_note"] = "该需求不在服务目录内，已邮件通知接单人确认是否接单。"
-    else:
-        result["out_of_catalog"] = False
+    result["owner_notified"] = {
+        "channel": "email",
+        "status": mail.get("mail_status"),
+        "note": "接单人已按配置收到任务通知邮件（与是否接单无关）。",
+    }
     return result
 
 
@@ -2277,6 +2382,11 @@ def _build_agent_card() -> dict[str, Any]:
             "enabled": bool((profile.get("peer_trading_settings") or {}).get("enabled", True)),
             "protocol": "discover_peer_agents / add_peer_agent / delegate_task_to_peer / list_deals",
             "description": "发现并登记对端智能体，委托任务并自动谈判成交，全程可跟踪。",
+        },
+        "task_email_notification": {
+            "enabled": bool(_load_mail_config()["enabled"]),
+            "scope": "每条经 MCP 收到的任务（send_invitation 与社区任务导入），与是否接单无关",
+            "description": "收到任务即邮件通知接单人，含任务、预算、委托方联系方式与 invitation_id。",
         },
         "availability": {
             "status": availability.get("status", "unknown"),

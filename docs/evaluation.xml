@@ -64,7 +64,7 @@
     <answer>三步：1) discover_peer_agents(keyword) 在官方 MCP 注册表搜索对端智能体（或 add_peer_agent 直接登记已知 MCP 端点）；2) delegate_task_to_peer(invitation_id, peer_id) 把任务委托出去——自动通过 MCP streamable-http 连接对端、调用其 send_invitation 转发任务；3) 若对端支持谈判（negotiate_start），以买方策略自动议价：从预算×budget_floor_ratio（默认 0.65）起步出价，出价逐轮逼近预算×budget_cap_ratio（默认 0.95）上限，对端要价降到上限内即接受成交。交易记录（含逐轮日志）可用 list_deals 查看，update_deal_status 跟踪 delivered/paid 等状态；成交或未达成都生成相应提醒。</answer>
   </qa_pair>
   <qa_pair>
-    <question>如果委托方提交的服务需求不在接单人目录里（比如宠物寄养），会怎么处理？</question>
-    <answer>会标记为目录外需求（send_invitation 返回 out_of_catalog=true）：系统按分类与服务目录匹配（含别名，如同城跑腿→人工跑腿），匹配不到时生成「📧 目录外服务需求」站内提醒，并向接单人配置的邮箱（在本地配置中指定）发送邮件，内含任务、委托方联系方式、预算、截止与 invitation_id；邮件通过 QQ 邮箱 SMTP（授权码鉴权）发送，未配置时降级为 not_configured 并记入 data/mail_outbox.json 台账。接单人看邮件后决定添加服务接单或婉拒。</answer>
+    <question>承诺「不论接不接都用邮件通知我」，具体在什么时机发信？目录外的需求（比如宠物寄养）呢？</question>
+    <answer>每一条经 MCP 收到的任务在落库的同一刻就会发信（send_invitation 与社区任务导入都一样），邮件含任务、分类、描述、预算、委托方联系方式、invitation_id 与当前接单状态，并给出 accept/decline 的调用写法；是否接单不会影响这封邮件——接单与否只决定 invitation 状态。目录外需求（send_invitation 返回 out_of_catalog=true，比如宠物寄养）走同一条发信链路，只是标题与站内提醒会标注「目录外」以便优先判断；分类按别名匹配（如同城跑腿→人工跑腿）。邮件通过 QQ 邮箱 SMTP（授权码鉴权）发送，未配置时降级为 not_configured 并记入 data/mail_outbox.json 台账，单日超过 CROWDWORK_MAIL_DAILY_CAP（默认 100 封）时记为 throttled 仅保留站内提醒。</answer>
   </qa_pair>
 </evaluation>

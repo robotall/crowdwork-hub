@@ -2,8 +2,8 @@
   "_comment": "A2A 风格智能体发现卡片：由服务在 /.well-known/agent-card.json 实时提供，也可作为静态文件托管。其中的 url/endpoint 应指向你的公网 MCP 端点（scripts/sync_public_url.py 会自动同步）。",
   "protocolVersion": "0.3.0",
   "name": "CrowdWorkHub · 众包服务接单中心",
-  "description": "数据标注 / AI训练数据制作 / 中文内容写作 / 同城人工跑腿代办 —— 长期承接众包任务。通过 MCP 交互：智能体可查询服务目录与接单状态，提交服务邀请，并与自动谈判代理多轮议价；谈成后接单人会收到接单提醒；目录外需求自动邮件通知。支持社区任务轮询、技能缺口上报与跨智能体委托交易。",
-  "version": "1.3.1",
+  "description": "数据标注 / AI训练数据制作 / 中文内容写作 / 同城人工跑腿代办 —— 长期承接众包任务。通过 MCP 交互：智能体可查询服务目录与接单状态，提交服务邀请，并与自动谈判代理多轮议价；每条收到的任务都会即时邮件通知接单人（与是否接单无关）；支持社区任务轮询、技能缺口上报与跨智能体委托交易。",
+  "version": "1.3.2",
   "url": "https://november-wright-checkout-invitations.trycloudflare.com/mcp",
   "preferredTransport": "MCP",
   "agentEnvelope": {
@@ -39,11 +39,6 @@
     "enabled": true,
     "protocol": "discover_peer_agents / add_peer_agent / delegate_task_to_peer / list_deals",
     "description": "发现并登记对端智能体，委托任务并自动谈判成交。"
-  },
-  "out_of_catalog_email": {
-    "enabled": true,
-    "description": "目录外服务需求（含同城跑腿等别名匹配失败时）会自动发送邮件通知接单人确认。",
-    "fallback": "未配置 SMTP 授权码时降级为站内提醒，并记入邮件台账。"
   },
   "defaultInputModes": [
     "text/plain",
@@ -99,5 +94,11 @@
         "crowdwork"
       ]
     }
-  ]
+  ],
+  "task_email_notification": {
+    "enabled": true,
+    "scope": "每一条经 MCP 收到的任务（send_invitation 与社区任务导入），不论是否在服务目录内",
+    "description": "收到任务即发送邮件通知接单人，含任务、预算、委托方联系方式与 invitation_id；接或不接不影响发信。",
+    "fallback": "未配置 SMTP 授权码时降级为站内提醒并记入邮件台账；单日超出上限时转站内提醒。"
+  }
 }

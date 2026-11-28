@@ -24,10 +24,11 @@ def check(name: str, cond: bool, detail: str = "") -> None:
 async def main() -> None:
     import tempfile
 
+    tmp = tempfile.mkdtemp(prefix="cwh-smoke-")
     params = StdioServerParameters(
         command=PYTHON,
         args=[str(SERVER)],
-        env={"CROWDWORK_DATA_DIR": tempfile.mkdtemp(prefix="cwh-smoke-"), "CROWDWORK_NOTIFY": "0"},
+        env={"CROWDWORK_DATA_DIR": tmp, "CROWDWORK_NOTIFY": "0"},
     )
     async with stdio_client(params) as (read, write):
         async with ClientSession(read, write) as session:
@@ -79,6 +80,16 @@ async def main() -> None:
             data = json.loads(res.content[0].text)
             inv_id = data.get("invitation_id", "")
             check("send_invitation 成功入队", data.get("queued") is True and inv_id.startswith("inv-"), str(data)[:120])
+            notified = data.get("owner_notified") or {}
+            check("目录内任务入队即写入邮件通知状态", notified.get("channel") == "email" and notified.get("status") == "not_configured", str(notified)[:150])
+
+            res = await session.call_tool("list_notifications", {"unread_only": True})
+            notes = json.loads(res.content[0].text).get("notifications", [])
+            check("目录内任务也生成站内提醒（new_invitation）", any(n.get("type") == "new_invitation" and n.get("invitation_id") == inv_id for n in notes), str(notes)[:200])
+
+            outbox = Path(tmp) / "mail_outbox.json"
+            recs = json.loads(outbox.read_text(encoding="utf-8")) if outbox.exists() else []
+            check("目录内任务已记入发件台账", any("1万条中文对话数据打标" in (r.get("subject") or "") for r in recs), str(recs)[:200])
 
             # 重复提交 → 返回原 ID
             res = await session.call_tool("send_invitation", {
