@@ -72,7 +72,9 @@ python -m venv .venv
 scripts/serve_public.sh
 ```
 
-> 免费隧道每次重启都会换域名，而 Registry 与平台里登记的是固定地址。`scripts/serve_public.sh` 会复用仍存活的隧道、只在地址真的变化时重启服务并同步文件；换地址后还需提升 `server.json` 的 `version` 并重新发布 Registry（脚本结尾会提醒）。
+> 免费快速隧道每次重启都会换域名，而 Registry 与平台里登记的是固定地址。`scripts/serve_public.sh` 会复用仍存活的隧道、只在地址真的变化时重启服务并同步文件；换地址后还需提升 `server.json` 的 `version` 并重新发布 Registry（脚本结尾会提醒）。
+>
+> **长期方案：换成自有域名的命名隧道**（地址永不变更）。一条命令完成本地配置：`scripts/setup_named_tunnel.sh mcp.你的域名.com --token <token>`，完整步骤见 **[docs/固定域名迁移.md](docs/固定域名迁移.md)**。配置好 token 后脚本会自动走命名模式，不再改动任何地址引用。
 
 运行测试：`smoke_test.py`、`negotiation_test.py`、`community_test.py`（共 84 项断言，需先完成安装；community_test 会再拉起一个本服务实例充当"对方智能体"验证跨智能体交易，并校验任务邮件通知的 not_configured 降级路径）。
 
@@ -153,7 +155,7 @@ scripts/serve_public.sh
 - **[docs/上架材料包.md](docs/上架材料包.md)**：mcp.so、Smithery、Glama、PulseMCP、MCPMarket、魔搭 ModelScope MCP 广场、澜算万模 BCE 等 9 个平台的**提交文案、逐字段填写值、耗时与免费/收费说明**——直接复制粘贴即可提交；
 - **[docs/发布指南.md](docs/发布指南.md)**：更完整的平台调研与 `server.json` 字段说明。
 
-公网地址运维：`scripts/serve_public.sh`（起服务 + 隧道 + 同步地址）、`scripts/sync_public_url.py`（仅同步地址，可 `--dry-run` 预览）。
+公网地址运维：`scripts/serve_public.sh`（起服务 + 隧道 + 同步地址，自动区分快速/命名隧道）、`scripts/setup_named_tunnel.sh`（写入固定域名与隧道 token）、`scripts/sync_public_url.py`（仅同步地址，可 `--dry-run` 预览）。固定域名迁移见 **[docs/固定域名迁移.md](docs/固定域名迁移.md)**。
 
 ## 项目结构
 
@@ -175,9 +177,11 @@ crowdwork-hub/
 ├── tests/smoke_test.py        # 17 项基础冒烟测试
 ├── tests/negotiation_test.py  # 23 项自动谈判专项测试
 ├── tests/community_test.py    # 40 项社区源/缺口/跨智能体交易专项测试
-├── scripts/serve_public.sh     # 一键起服务+公网隧道并同步地址
+├── scripts/serve_public.sh     # 一键起服务+隧道（快速/命名双模式）并同步地址
+├── scripts/setup_named_tunnel.sh # 写入固定域名与隧道 token（一次性迁移）
 ├── scripts/sync_public_url.py  # 把新公网地址同步到 server.json/卡片/文档
 ├── assets/icon-512.png         # 上架图标（512）/ icon-1024.png（1024）
+├── docs/固定域名迁移.md        # 自有域名 + 命名隧道迁移步骤（根治地址漂移）
 ├── docs/上架材料包.md          # 9 个平台的上架文案与字段（复制即用）
 ├── docs/发布指南.md            # 各平台发布步骤
 └── docs/evaluation.xml        # 评估问答

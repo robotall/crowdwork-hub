@@ -7,12 +7,18 @@
 #   2) 把新地址同步进 server.json / agent-card / README / docs（scripts/sync_public_url.py）；
 #   3) 记录到 data/public_url.txt，下次可直接复用仍存活的地址。
 #
+# 两种隧道模式（自动识别）：
+#   · 命名隧道（推荐，固定域名）：存在 data/tunnel_token.txt 即启用，地址永不变，无需同步
+#   · 快速隧道（临时）：无 token 时使用，每次重启换域名，会自动同步各处引用
+#
 # 用法：
 #   scripts/serve_public.sh                  # 日常启动（地址没变就复用，变了才重启并同步）
 #   scripts/serve_public.sh --url https://x.example.com   # 用自有域名/命名隧道，跳过开隧道
 #   scripts/serve_public.sh --no-sync        # 只起服务，不改仓库文件
 #   scripts/serve_public.sh --restart        # 地址不变也重启服务（改了 server.py 后用）
 #   scripts/serve_public.sh --force-new-tunnel  # 强制丢弃旧隧道、换新域名（地址会变，需重发 Registry）
+#   scripts/serve_public.sh --named          # 强制命名隧道模式（固定域名）
+#   scripts/serve_public.sh --quick          # 强制快速隧道模式（会换域名）
 #   scripts/serve_public.sh --dry-run        # 只打印将要做什么，不启动、不落盘
 #
 # 环境变量：PORT（默认 8000）、CLOUDFLARED（二进制路径）
@@ -29,16 +35,19 @@ if [ -z "${CLOUDFLARED:-}" ]; then
   CLOUDFLARED="${CLOUDFLARED:-${ROOT}/.temp/tools/cloudflared}"
 fi
 CACHE="${ROOT}/data/public_url.txt"
+TOKEN_FILE="${ROOT}/data/tunnel_token.txt"
 SERVER_LOG="${ROOT}/.temp/server.log"
+NAMED_LOG="${ROOT}/.temp/named-tunnel.log"
 
 WANT_URL=""
 DO_SYNC=1
 DRY_RUN=0
 FORCE_NEW=0
 FORCE_RESTART=0
+MODE=""          # ""=自动判定 / named / quick
 
 usage() {
-  sed -n '2,20p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
+  sed -n '2,26p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
 }
 
 while [ $# -gt 0 ]; do
@@ -46,6 +55,8 @@ while [ $# -gt 0 ]; do
     --url)      WANT_URL="${2:-}"; shift 2 ;;
     --no-sync)  DO_SYNC=0; shift ;;
     --restart)  FORCE_RESTART=1; shift ;;
+    --named)    MODE="named"; shift ;;
+    --quick)    MODE="quick"; shift ;;
     --force-new-tunnel) FORCE_NEW=1; shift ;;
     --dry-run)  DRY_RUN=1; shift ;;
     -h|--help)  usage; exit 0 ;;
@@ -84,8 +95,20 @@ health_public() {
   curl -s -m 10 --connect-timeout 6 "${1}/health" 2>/dev/null | grep -q '"crowdwork-hub"'
 }
 
-tunnel_alive() {  # 本机是否还有指向该端口的 cloudflared 进程
+tunnel_alive() {  # 本机是否还有指向该端口的 quick tunnel 进程
   pgrep -f "cloudflared tunnel --url http://127.0.0.1:${PORT}" >/dev/null 2>&1
+}
+
+named_tunnel_alive() {  # 命名隧道进程（token 模式）
+  pgrep -f "cloudflared tunnel run" >/dev/null 2>&1
+}
+
+named_token() {  # 优先环境变量，其次本地文件（600，已 gitignore）
+  if [ -n "${CROWDWORK_TUNNEL_TOKEN:-}" ]; then
+    printf '%s' "${CROWDWORK_TUNNEL_TOKEN}"
+  elif [ -s "${TOKEN_FILE}" ]; then
+    head -1 "${TOKEN_FILE}" | tr -d '[:space:]'
+  fi
 }
 
 current_public_url() {  # 从发现卡片读服务当前认的公网地址
@@ -97,9 +120,30 @@ except Exception:
     print("")' 2>/dev/null || true
 }
 
+# ---------- 0. 判定隧道模式 ----------
+NAMED_TOKEN="$(named_token)"
+if [ "${MODE}" = "named" ]; then
+  NAMED=1
+elif [ "${MODE}" = "quick" ]; then
+  NAMED=0
+elif [ -n "${NAMED_TOKEN}" ]; then
+  NAMED=1
+else
+  NAMED=0
+fi
+
 # ---------- 1. 决定公网地址 ----------
 ENDPOINT=""
-if [ -n "${WANT_URL}" ]; then
+if [ "${NAMED}" -eq 1 ]; then
+  # 命名隧道地址固定：来自环境变量或本地记录，绝不自动变更
+  FIXED="${CROWDWORK_PUBLIC_URL:-}"
+  if [ -z "${FIXED}" ] && [ -s "${CACHE}" ]; then
+    FIXED="$(head -1 "${CACHE}" | tr -d '[:space:]')"
+  fi
+  [ -n "${FIXED}" ] || die "命名隧道模式需要固定地址：先运行 scripts/setup_named_tunnel.sh <域名> --token <token>，或设置 CROWDWORK_PUBLIC_URL"
+  ENDPOINT="$(base_of "${FIXED}")/mcp"
+  say "[1/4] 命名隧道（固定地址）：${ENDPOINT}"
+elif [ -n "${WANT_URL}" ]; then
   ENDPOINT="$(base_of "${WANT_URL}")/mcp"
   say "[1/4] 使用指定地址：${ENDPOINT}"
 elif [ "${FORCE_NEW}" -eq 0 ] && [ -f "${CACHE}" ] && [ -s "${CACHE}" ]; then
@@ -118,13 +162,29 @@ else
 fi
 
 NEED_TUNNEL=0
-if [ -z "${ENDPOINT}" ]; then
+if [ "${NAMED}" -eq 0 ] && [ -z "${ENDPOINT}" ]; then
   NEED_TUNNEL=1
   [ "${DRY_RUN}" -eq 1 ] && { say "      [预览] 会启动 cloudflared 新建隧道并解析新域名"; ENDPOINT="https://<新隧道域名>/mcp"; }
 fi
 
-# ---------- 2. 必要时开隧道 ----------
-if [ "${NEED_TUNNEL}" -eq 1 ]; then
+# ---------- 2. 隧道：命名模式复用/启动，快速模式按需新建 ----------
+if [ "${NAMED}" -eq 1 ]; then
+  if [ "${DRY_RUN}" -eq 1 ]; then
+    say "[2/4] [预览] 命名隧道：若进程未运行则 cloudflared tunnel run --token（地址不变）"
+  elif named_tunnel_alive; then
+    say "[2/4] 命名隧道已在运行（地址固定）"
+  else
+    [ -n "${NAMED_TOKEN}" ] || die "命名隧道模式缺少 token：把 Cloudflare 给的 token 写入 ${TOKEN_FILE}（chmod 600），或设置 CROWDWORK_TUNNEL_TOKEN"
+    [ -x "${CLOUDFLARED}" ] || die "找不到 cloudflared：${CLOUDFLARED}"
+    mkdir -p "${ROOT}/.temp"
+    # token 用环境变量传入，避免出现在 ps 命令行里
+    TUNNEL_TOKEN="${NAMED_TOKEN}" nohup "${CLOUDFLARED}" tunnel run --no-autoupdate --edge-ip-version 4 \
+      >"${NAMED_LOG}" 2>&1 &
+    for _ in $(seq 1 30); do named_tunnel_alive && break; sleep 1; done
+    named_tunnel_alive || die "命名隧道启动失败，查看 ${NAMED_LOG}"
+    say "[2/4] 命名隧道已启动（固定地址不变）"
+  fi
+elif [ "${NEED_TUNNEL}" -eq 1 ]; then
   if [ ! -x "${CLOUDFLARED}" ]; then
     [ "${DRY_RUN}" -eq 1 ] || die "找不到 cloudflared：${CLOUDFLARED}（可用 CLOUDFLARED=/path/to/cloudflared 指定）"
     say "      [预览] 未找到 cloudflared，正式运行时需先下载到 ${ROOT}/.temp/tools/"
@@ -238,10 +298,17 @@ if [ "${DRY_RUN}" -eq 0 ]; then
       say "发现卡片可访问：${BASE}/.well-known/agent-card.json"
     fi
   else
+    if [ "${NAMED}" -eq 1 ]; then
+      say "      命名模式排查：① Cloudflare 后台 Public hostname 是否指向 http://127.0.0.1:${PORT}；② DNS 是否已生效；③ 日志 ${NAMED_LOG}"
+    fi
     say "提示：本机直连 Cloudflare 的自检未通过（本机到边缘链路抖动常见，不代表外网不可达）。"
     say "      换外部视角复核：curl -s 'https://api.microlink.io/?url=${BASE}%2Fhealth'  （看 status 是否为 success）"
   fi
   say ""
   say "MCP 端点：${ENDPOINT}"
-  say "记住：隧道进程随本机会话存活，关机/重启后需再次执行本脚本。"
+  if [ "${NAMED}" -eq 1 ]; then
+    say "命名隧道：地址固定，进程被回收后重跑本脚本即可恢复，无需改动 Registry / 目录站。"
+  else
+    say "快速隧道：域名随重启变化。建议尽快切换到命名隧道（scripts/setup_named_tunnel.sh），见 docs/固定域名迁移.md。"
+  fi
 fi

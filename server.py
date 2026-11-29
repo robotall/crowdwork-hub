@@ -36,7 +36,7 @@ from typing import Any
 from mcp.server.mcpserver import MCPServer
 from mcp.types import ToolAnnotations
 
-SERVER_VERSION = "1.3.2"
+SERVER_VERSION = "1.3.3"
 BASE_DIR = Path(__file__).resolve().parent
 PROFILE_PATH = Path(os.environ.get("CROWDWORK_PROFILE", BASE_DIR / "profile.json"))
 DATA_DIR = Path(os.environ.get("CROWDWORK_DATA_DIR", BASE_DIR / "data"))

@@ -38,13 +38,10 @@ def normalize(url: str) -> str:
 
 
 def detect_old_base() -> str:
-    """按 本地记录 → server.json → agent-card 的顺序推断旧基址。"""
-    cache = ROOT / CACHE
-    if cache.is_file():
-        value = cache.read_text(encoding="utf-8").strip()
-        if value:
-            return normalize(value)
+    """按 server.json → agent-card → 本地记录 的顺序推断旧基址。
 
+    server.json 是对外声明的事实源；本地记录可能已被调用方提前更新，放在最后兜底。
+    """
     server_json = ROOT / "server.json"
     if server_json.is_file():
         try:
@@ -63,6 +60,12 @@ def detect_old_base() -> str:
                 return normalize(data["url"])
         except json.JSONDecodeError:
             pass
+
+    cache = ROOT / CACHE
+    if cache.is_file():
+        value = cache.read_text(encoding="utf-8").strip()
+        if value:
+            return normalize(value)
     return ""
 
 
