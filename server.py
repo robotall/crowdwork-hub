@@ -7,7 +7,7 @@ crowdwork-hub —— 个人众包服务接单中心（MCP 服务器）
 让任何智能体都能：发现接单人 → 查看服务目录与接单状态 → 提交众包服务邀请。
 
 传输方式：
-  - stdio（默认）      : python server.py            （本地子进程方式接入 Claude/TeleAgent 等）
+  - stdio（默认）      : python server.py            （本地子进程方式接入 Claude/crowdworkhubagent 等）
   - streamable-http    : python server.py --http     （远端部署，供平台托管与远程智能体连接）
 
 可选环境变量：
@@ -219,7 +219,7 @@ def _desktop_notify(title: str, message: str) -> None:
 
 
 # ---------------------------------------------------------------------------
-# 任务邮件通知：每条经 MCP 收到的任务都发信（QQ 邮箱 SMTP，授权码鉴权，与是否接单无关）
+# 任务邮件通知：每条经 MCP 收到的任务都发信（邮箱 SMTP，授权码鉴权，与是否接单无关）
 # ---------------------------------------------------------------------------
 
 SERVICE_ALIASES = {

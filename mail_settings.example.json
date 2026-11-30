@@ -5,6 +5,6 @@
   "use_ssl": true,
   "username": "your-email@qq.com",
   "from_addr": "your-email@qq.com",
-  "auth_code": "在此填入 QQ 邮箱授权码",
+  "auth_code": "在此填入邮箱授权码",
   "to_addr": "your-email@qq.com"
 }

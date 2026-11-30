@@ -19,7 +19,7 @@
 3. **会谈判**：`send_invitation` 提交邀请后，委托方智能体可与你的**自动谈判代理**多轮议价（`negotiate_start/respond/status`）：以服务档案中的目标价倍率为锚抬价，按递减让步曲线向底价收敛，**底价绝不外泄**，轮次封顶防磨单；
 4. **再提醒**：谈判达成后写入接单提醒（`list_notifications` 查看）并尽力触发桌面通知（notify-send），**接不接仍由你决定**；
 5. **不骚扰**：同一联系方式每天最多 5 条、24 小时内重复邀请自动去重；
-6. **每单必达邮件**：任何经 MCP 收到的任务（目录内、目录外一视同仁）都会先落库、再**发一封邮件到你的 QQ 邮箱**，含任务描述、预算、委托方联系方式与 `invitation_id`；目录外需求额外标记 `out_of_catalog`（含「同城跑腿/代办」等别名可自动归到人工跑腿类）。**接或不接都不影响这封邮件**；
+6. **每单必达邮件**：任何经 MCP 收到的任务（目录内、目录外一视同仁）都会先落库、再**发一封邮件到你的邮箱**，含任务描述、预算、委托方联系方式与 `invitation_id`；目录外需求额外标记 `out_of_catalog`（含「同城跑腿/代办」等别名可自动归到人工跑腿类）。**接或不接都不影响这封邮件**；
 7. **主动找活**：可配置社区任务源（RSS/JSON 接口/GitHub issues/本地文件），HTTP 部署下后台自动轮询，新任务入池并推送提醒，看中即 `import_task_as_invitation` 导入谈判；
 8. **能力自知**：收到或导入的任务会自动比对技能档案，发现**目前不具备的能力**即生成待确认缺口记录（外包/自学/婉拒），谈判成交提醒也会附带缺口警告；
 9. **会外包**：`discover_peer_agents` 搜索官方 MCP 注册表找对端智能体，登记后 `delegate_task_to_peer` 把任务委托出去并**以买方策略自动谈判**（低于预算上限即成交），交易全程可跟踪。
@@ -62,7 +62,7 @@ python -m venv .venv
 
 # 2. 编辑档案：把 profile.json 中的示例信息替换成你的真实服务与联系方式
 
-# 3a. 本地 stdio 模式（供 Claude Desktop / TeleAgent 等作为子进程接入）
+# 3a. 本地 stdio 模式（供 Claude Desktop / crowdworkhubagent 等作为子进程接入）
 .venv/bin/python server.py
 
 # 3b. 远程 HTTP 模式（供平台托管与远程智能体连接）
@@ -89,7 +89,7 @@ scripts/serve_public.sh
 
 ## 接入配置
 
-**TeleAgent / 通用 MCP 客户端（本地 stdio）**——路径换成你的实际安装路径：
+**crowdworkhubagent / 通用 MCP 客户端（本地 stdio）**——路径换成你的实际安装路径：
 
 ```json
 {
@@ -102,7 +102,7 @@ scripts/serve_public.sh
 }
 ```
 
-**TeleAgent / 通用 MCP 客户端（远程 HTTP）**：
+**crowdworkhubagent / 通用 MCP 客户端（远程 HTTP）**：
 
 ```json
 {
@@ -128,7 +128,7 @@ scripts/serve_public.sh
 | `CROWDWORK_PORT` | HTTP 监听端口 | `8000` |
 | `CROWDWORK_TOKEN` | 可选访问令牌 | 空（不启用） |
 | `CROWDWORK_NOTIFY` | 是否尝试桌面通知（notify-send） | `1`（开启） |
-| `CROWDWORK_SMTP_HOST` | SMTP 服务器（QQ 邮箱） | `smtp.qq.com` |
+| `CROWDWORK_SMTP_HOST` | SMTP 服务器 | `smtp.qq.com` |
 | `CROWDWORK_SMTP_PORT` | SMTP 端口 | `465`（SSL） |
 | `CROWDWORK_SMTP_USER` | 发件邮箱 | 空（读 `data/mail_settings.json`） |
 | `CROWDWORK_SMTP_AUTH_CODE` | 邮箱 SMTP 授权码 | 空（读本地配置，不会外泄） |
@@ -193,3 +193,5 @@ crowdwork-hub/
 - Python 3.10+ / 官方 `mcp` SDK（2.x，MCPServer）
 - 传输：stdio + Streamable HTTP（SSE 已弃用，未采用）
 - 工具返回结构化输出（structuredContent）+ 可操作错误信息，便于 LLM 自主纠错
+
+> AI生成
