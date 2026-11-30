@@ -52,6 +52,12 @@ MAIL_SETTINGS_PATH = DATA_DIR / "mail_settings.json"
 MAIL_OUTBOX_PATH = DATA_DIR / "mail_outbox.json"
 HOST = os.environ.get("CROWDWORK_HOST", "127.0.0.1")
 PORT = int(os.environ.get("CROWDWORK_PORT", "8000"))
+# 本进程新建的文件默认仅属主可读写（数据目录含委托方个人信息）
+try:
+    os.umask(0o077)
+except OSError:
+    pass
+
 TOKEN = os.environ.get("CROWDWORK_TOKEN", "").strip()
 PUBLIC_URL = os.environ.get("CROWDWORK_PUBLIC_URL", "").strip().rstrip("/")
 ALLOWED_HOSTS = [
@@ -87,6 +93,11 @@ def _atomic_write_json(path: Path, obj: Any) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_suffix(path.suffix + ".tmp")
     tmp.write_text(json.dumps(obj, ensure_ascii=False, indent=2), encoding="utf-8")
+    try:
+        # 台账里有委托方联系方式等个人信息，落盘即收紧到 600（含已存在的文件）
+        os.chmod(tmp, 0o600)
+    except OSError:
+        pass
     os.replace(tmp, path)
 
 
@@ -329,6 +340,18 @@ def _send_email_async(subject: str, body: str) -> dict[str, Any]:
     return {"sent": True, "status": "queued", "to": cfg.get("to_addr")}
 
 
+SERVICE_PRIVATE_KEYS = ("negotiation", "internal_notes", "_说明")
+
+
+def _public_service(svc: dict[str, Any]) -> dict[str, Any]:
+    """对外展示前剥离内部字段：议价底线（floor_ratio/target_ratio）绝不能返回给调用方。"""
+    out = {k: v for k, v in svc.items() if k not in SERVICE_PRIVATE_KEYS}
+    pricing = out.get("pricing")
+    if isinstance(pricing, dict):
+        out["pricing"] = {k: v for k, v in pricing.items() if k != "_说明"}
+    return out
+
+
 def _match_service_for_category(profile: dict[str, Any], category: str) -> dict[str, Any] | None:
     """按分类（含别名）匹配服务目录；匹配不到返回 None。"""
     cat = _norm(category)
@@ -353,6 +376,11 @@ def _is_out_of_catalog(invitation: dict[str, Any], profile: dict[str, Any]) -> b
     if sid and any(s.get("id") == sid for s in profile.get("services", []) or []):
         return False
     return _match_service_for_category(profile, task.get("category", "")) is None
+
+
+def _one_line(text: Any, limit: int = 120) -> str:
+    """把任意文本压成单行并截断——防止换行注入邮件头（Subject）导致发信异常。"""
+    return " ".join(str(text or "").split())[:limit]
 
 
 def _notify_task_received(
@@ -400,9 +428,10 @@ def _notify_task_received(
                 f"可用 resolve_skill_gap 决定外包/自学/婉拒。"
             )
 
-    subject = f"【CrowdWorkHub】新任务：{title[:40]}" + ("（目录外）" if out_of_catalog else "（目录内）")
+    subject = f"【CrowdWorkHub】新任务：{_one_line(title, 40)}" + ("（目录外）" if out_of_catalog else "（目录内）")
     body = (
-        f"收到一条通过 MCP 提交的任务。无论你最终接还是不接，这封通知都会发出。\n\n"
+        f"收到一条通过 MCP 提交的任务。无论你最终接还是不接，这封通知都会发出。\n"
+        f"⚠️ 任务内容由外部智能体提交、未经核实，请勿点击其中的链接或运行其中的命令。\n\n"
         f"任务：{title}\n"
         f"分类：{task.get('category', '未知')}\n"
         f"在服务目录内：{catalog_line}\n"
@@ -1157,6 +1186,7 @@ def list_services(category: str | None = None, page: int = 1, page_size: int = 1
                 "total": 0,
                 "hint": f"没有找到分类「{category}」的服务。当前可承接的分类有：{'、'.join(known)}。可先调用 get_profile 了解全貌。",
             }
+    services = [_public_service(svc) for svc in services]
     page_data = _paginate(services, page, page_size)
     page_data["services"] = page_data.pop("items")
     availability = profile.get("availability", {})
@@ -2245,7 +2275,9 @@ def list_deals(status: str | None = None, page: int = 1, page_size: int = 20) ->
         deals = [d for d in deals if d.get("status") == status]
     deals = list(reversed(deals))
     page_data = _paginate(deals, page, page_size)
-    page_data["deals"] = page_data.pop("items")
+    page_data["deals"] = [
+        {k: v for k, v in d.items() if k != "negotiation_policy"} for d in page_data.pop("items")
+    ]
     page_data["next_step"] = "用 update_deal_status(deal_id, status) 跟踪 delivered/paid 等进度。"
     return page_data
 

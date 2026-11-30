@@ -155,7 +155,7 @@ scripts/serve_public.sh
 - **[docs/上架材料包.md](docs/上架材料包.md)**：mcp.so、Smithery、Glama、PulseMCP、MCPMarket、魔搭 ModelScope MCP 广场、澜算万模 BCE 等 9 个平台的**提交文案、逐字段填写值、耗时与免费/收费说明**——直接复制粘贴即可提交；
 - **[docs/发布指南.md](docs/发布指南.md)**：更完整的平台调研与 `server.json` 字段说明。
 
-公网地址运维：`scripts/serve_public.sh`（起服务 + 隧道 + 同步地址，自动区分快速/命名隧道）、`scripts/setup_named_tunnel.sh`（写入固定域名与隧道 token）、`scripts/sync_public_url.py`（仅同步地址，可 `--dry-run` 预览）。固定域名迁移见 **[docs/固定域名迁移.md](docs/固定域名迁移.md)**。
+公网地址运维：`scripts/serve_public.sh`（起服务 + 隧道 + 同步地址，自动区分快速/命名隧道）、`scripts/setup_named_tunnel.sh`（写入固定域名与隧道 token）、`scripts/sync_public_url.py`（仅同步地址，可 `--dry-run` 预览）。固定域名迁移见 **[docs/固定域名迁移.md](docs/固定域名迁移.md)**；安全边界与加固见 **[docs/安全评估.md](docs/安全评估.md)**。
 
 ## 项目结构
 
@@ -181,6 +181,7 @@ crowdwork-hub/
 ├── scripts/setup_named_tunnel.sh # 写入固定域名与隧道 token（一次性迁移）
 ├── scripts/sync_public_url.py  # 把新公网地址同步到 server.json/卡片/文档
 ├── assets/icon-512.png         # 上架图标（512）/ icon-1024.png（1024）
+├── docs/安全评估.md            # 威胁模型、风险清单与已落地加固
 ├── docs/固定域名迁移.md        # 自有域名 + 命名隧道迁移步骤（根治地址漂移）
 ├── docs/上架材料包.md          # 9 个平台的上架文案与字段（复制即用）
 ├── docs/发布指南.md            # 各平台发布步骤
