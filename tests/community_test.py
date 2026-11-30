@@ -34,7 +34,13 @@ def check(name: str, cond: bool, detail: str = "") -> None:
 async def main() -> None:
     tmp = tempfile.mkdtemp(prefix="cwh-a-")
     params = StdioServerParameters(
-        command=PYTHON, args=[str(SERVER)], env={"CROWDWORK_DATA_DIR": tmp, "CROWDWORK_NOTIFY": "0"}
+        command=PYTHON,
+        args=[str(SERVER)],
+        env={
+            "CROWDWORK_DATA_DIR": tmp,
+            "CROWDWORK_NOTIFY": "0",
+            "CROWDWORK_ALLOW_PRIVATE_ENDPOINTS": "1",  # 测试用 127.0.0.1 对端
+        },
     )
 
     # 起一个"对方智能体"实例（同代码、独立数据目录、独立端口）
@@ -211,6 +217,26 @@ async def main() -> None:
                 src_id = json.loads(res.content[0].text)["source_id"]
                 res = await session.call_tool("add_task_source", {"name": "缺 url", "type": "rss"})
                 check("rss 缺 url 校验失败", json.loads(res.content[0].text).get("added") is False)
+
+                # ===== 安全防护 =====
+                res = await session.call_tool("add_task_source", {"name": "内网探测", "type": "json", "url": "http://127.0.0.1:8000/health"})
+                check("SSRF：内网地址被拒", json.loads(res.content[0].text).get("added") is False)
+                res = await session.call_tool("add_task_source", {"name": "元数据", "type": "json", "url": "http://169.254.169.254/latest/meta-data/"})
+                check("SSRF：云元数据地址被拒", json.loads(res.content[0].text).get("added") is False)
+                res = await session.call_tool("add_task_source", {"name": "越界文件", "type": "local", "path": os.path.join(tmp, "mail_settings.json")})
+                check("任意文件读取：沙箱外绝对路径被拒", json.loads(res.content[0].text).get("added") is False)
+                res = await session.call_tool("add_task_source", {"name": "相对逃逸", "type": "local", "path": "../example_tasks.json"})
+                check("任意文件读取：相对路径逃逸被拒", json.loads(res.content[0].text).get("added") is False)
+                res = await session.call_tool("add_task_source", {"name": "系统文件", "type": "local", "path": "/etc/hostname"})
+                check("任意文件读取：绝对路径被拒", json.loads(res.content[0].text).get("added") is False)
+                safe_path = os.path.join(tmp, "community", "feed.json")
+                os.makedirs(os.path.dirname(safe_path), exist_ok=True)
+                with open(safe_path, "w", encoding="utf-8") as fh:
+                    json.dump([{"title": "沙箱内任务", "summary": "ok", "url": "https://example.com/x"}], fh, ensure_ascii=False)
+                res = await session.call_tool("add_task_source", {"name": "沙箱内", "type": "local", "path": safe_path})
+                check("沙箱内文件正常添加", json.loads(res.content[0].text).get("added") is True)
+                res = await session.call_tool("poll_task_sources", {})
+                check("沙箱内文件可正常抓取", json.loads(res.content[0].text).get("ok") is not False)
                 res = await session.call_tool("remove_task_source", {"source_id": src_id})
                 check("移除任务源", json.loads(res.content[0].text).get("removed") is True)
 

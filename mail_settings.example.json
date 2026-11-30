@@ -1,5 +1,5 @@
 {
-  "_说明": "复制本文件到 data/mail_settings.json 并填入 QQ 邮箱 SMTP 授权码（不是 QQ 密码）。授权码获取：QQ 邮箱网页版 → 设置 → 账号 → POP3/IMAP/SMTP 服务 → 开启并生成授权码。data/ 目录已被 .gitignore 排除，不会提交到 GitHub。",
+  "_说明": "复制本文件到 data/mail_settings.json 并填入邮箱 SMTP 授权码（不是邮箱登录密码）。授权码获取：邮箱网页版 → 设置 → 账号 → POP3/IMAP/SMTP 服务 → 开启并生成授权码。data/ 目录已被 .gitignore 排除，不会提交到 GitHub。",
   "smtp_host": "smtp.qq.com",
   "smtp_port": 465,
   "use_ssl": true,

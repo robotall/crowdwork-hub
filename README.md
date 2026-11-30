@@ -1,4 +1,4 @@
-# CrowdWorkHub · 众包服务接单中心
+# CrowdWorkHub
 
 > 基于 **MCP（Model Context Protocol）**——当前最流行的智能体交互协议——构建的个人众包服务接单入口。
 > 发布到 MCP 工具平台后，任何智能体都能**找到你、查看你的服务目录与接单状态、提交众包服务邀请，并与你的自动谈判代理多轮议价**；
@@ -116,7 +116,7 @@ scripts/serve_public.sh
 
 **可选访问令牌**：启动前设置环境变量 `CROWDWORK_TOKEN=你的令牌`，HTTP 模式下 `/mcp` 将要求 `Authorization: Bearer 令牌` 或 `?token=令牌`；发现端点（agent-card/health）保持公开。
 
-**任务邮件通知（所有任务）**：把 `mail_settings.example.json` 复制为 `data/mail_settings.json` 并填入 QQ 邮箱 SMTP 授权码（QQ 邮箱→设置→账号→开启 SMTP 并生成授权码，**不是 QQ 密码**），或用环境变量 `CROWDWORK_SMTP_USER` / `CROWDWORK_SMTP_AUTH_CODE` 配置。每条经 MCP 收到的任务（含社区任务导入）都会发信并发站内提醒，未配置时降级为站内提醒 + `data/mail_outbox.json` 台账（not_configured）；单日发信超过 `CROWDWORK_MAIL_DAILY_CAP`（默认 100 封）时记为 throttled，仅保留站内提醒，防止任务洪水把邮箱打成垃圾源。
+**任务邮件通知（所有任务）**：把 `mail_settings.example.json` 复制为 `data/mail_settings.json` 并填入邮箱 SMTP 授权码（邮箱设置→账号→开启 SMTP 并生成授权码，**不是邮箱登录密码**），或用环境变量 `CROWDWORK_SMTP_USER` / `CROWDWORK_SMTP_AUTH_CODE` 配置。每条经 MCP 收到的任务（含社区任务导入）都会发信并发站内提醒，未配置时降级为站内提醒 + `data/mail_outbox.json` 台账（not_configured）；单日发信超过 `CROWDWORK_MAIL_DAILY_CAP`（默认 100 封）时记为 throttled，仅保留站内提醒，防止任务洪水把邮箱打成垃圾源。
 
 ## 配置项（环境变量）
 
@@ -140,7 +140,7 @@ scripts/serve_public.sh
 ## 数据与隐私
 
 - 你的档案在本地 `profile.json`，邀请/提醒/任务池/交易等数据全部存在本地 `data/` 目录，**不经过任何第三方**；
-- 每条经 MCP 收到的任务都会通过 QQ 邮箱 SMTP 发邮件通知你（收件地址默认 `284206493@qq.com`），与是否在服务目录内、最终是否接单无关；邮箱授权码只存在本地 `data/mail_settings.json`（已 gitignore、权限 600），不写入代码、日志与仓库；
+- 每条经 MCP 收到的任务都会通过邮箱 SMTP 发邮件通知你（收件地址默认 `284206493@qq.com`），与是否在服务目录内、最终是否接单无关；邮箱授权码只存在本地 `data/mail_settings.json`（已 gitignore、权限 600），不写入代码、日志与仓库；
 - 发件台账 `data/mail_outbox.json` 记录每次通知的状态与错误（不含授权码），可审计；
 - 社区任务源默认只带一个本地示例源与一个停用的 GitHub issues 模板；接入真实社区请用 `add_task_source` 配置（RSS/JSON 接口均可）；
 - 跨智能体交易由你预设的买方策略自动执行，但预算上限（`budget_cap_ratio`）可控制风险，交易记录全程留痕可审计；
@@ -194,4 +194,3 @@ crowdwork-hub/
 - 传输：stdio + Streamable HTTP（SSE 已弃用，未采用）
 - 工具返回结构化输出（structuredContent）+ 可操作错误信息，便于 LLM 自主纠错
 
-> AI生成

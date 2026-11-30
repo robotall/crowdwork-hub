@@ -65,6 +65,6 @@
   </qa_pair>
   <qa_pair>
     <question>承诺「不论接不接都用邮件通知我」，具体在什么时机发信？目录外的需求（比如宠物寄养）呢？</question>
-    <answer>每一条经 MCP 收到的任务在落库的同一刻就会发信（send_invitation 与社区任务导入都一样），邮件含任务、分类、描述、预算、委托方联系方式、invitation_id 与当前接单状态，并给出 accept/decline 的调用写法；是否接单不会影响这封邮件——接单与否只决定 invitation 状态。目录外需求（send_invitation 返回 out_of_catalog=true，比如宠物寄养）走同一条发信链路，只是标题与站内提醒会标注「目录外」以便优先判断；分类按别名匹配（如同城跑腿→人工跑腿）。邮件通过 QQ 邮箱 SMTP（授权码鉴权）发送，未配置时降级为 not_configured 并记入 data/mail_outbox.json 台账，单日超过 CROWDWORK_MAIL_DAILY_CAP（默认 100 封）时记为 throttled 仅保留站内提醒。</answer>
+    <answer>每一条经 MCP 收到的任务在落库的同一刻就会发信（send_invitation 与社区任务导入都一样），邮件含任务、分类、描述、预算、委托方联系方式、invitation_id 与当前接单状态，并给出 accept/decline 的调用写法；是否接单不会影响这封邮件——接单与否只决定 invitation 状态。目录外需求（send_invitation 返回 out_of_catalog=true，比如宠物寄养）走同一条发信链路，只是标题与站内提醒会标注「目录外」以便优先判断；分类按别名匹配（如同城跑腿→人工跑腿）。邮件通过邮箱 SMTP（授权码鉴权）发送，未配置时降级为 not_configured 并记入 data/mail_outbox.json 台账，单日超过 CROWDWORK_MAIL_DAILY_CAP（默认 100 封）时记为 throttled 仅保留站内提醒。</answer>
   </qa_pair>
 </evaluation>

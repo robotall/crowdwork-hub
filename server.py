@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-crowdwork-hub —— 个人众包服务接单中心（MCP 服务器）
+crowdwork-hub（MCP 服务器）
 
 基于 MCP（Model Context Protocol，当前最流行的智能体交互协议）实现，
 让任何智能体都能：发现接单人 → 查看服务目录与接单状态 → 提交众包服务邀请。
@@ -21,11 +21,14 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import httpx
+import ipaddress
 import json
 import os
 import random
 import re
 import smtplib
+import socket
 import threading
 import time
 import urllib.parse
@@ -45,6 +48,7 @@ NOTIFICATIONS_PATH = DATA_DIR / "notifications.json"
 TASK_SOURCES_PATH = DATA_DIR / "task_sources.json"
 TASK_FEED_PATH = DATA_DIR / "task_feed.json"
 EXAMPLE_TASKS_PATH = DATA_DIR / "example_tasks.json"
+COMMUNITY_DIR = DATA_DIR / "community"  # 本地任务源唯一允许的目录（防任意文件读取）
 PEERS_PATH = DATA_DIR / "peers.json"
 DEALS_PATH = DATA_DIR / "deals.json"
 GAPS_PATH = DATA_DIR / "skill_gaps.json"
@@ -235,7 +239,7 @@ DEFAULT_MAIL_TO = ""  # 真实收件地址只放本地 data/mail_settings.json �
 
 
 def _load_mail_config() -> dict[str, Any]:
-    """读取邮件配置：data/mail_settings.json + 环境变量覆盖；默认 QQ 邮箱 SMTP。"""
+    """读取邮件配置：data/mail_settings.json + 环境变量覆盖；默认按邮箱 SMTP 配置。"""
     cfg: dict[str, Any] = {}
     if MAIL_SETTINGS_PATH.exists():
         try:
@@ -341,6 +345,27 @@ def _send_email_async(subject: str, body: str) -> dict[str, Any]:
 
 
 SERVICE_PRIVATE_KEYS = ("negotiation", "internal_notes", "_说明")
+
+
+def _mask_contact(contact: Any) -> str:
+    """联系方式脱敏（列表视图用；完整联系方式仅保留在任务通知邮件与本地数据）。"""
+    text = str(contact or "").strip()
+    if not text:
+        return ""
+    if "@" in text:
+        name, _, domain = text.partition("@")
+        head = name[:2] if len(name) > 2 else (name[0] if name else "")
+        return f"{head}***@{domain}"
+    if len(text) <= 4:
+        return "***"
+    return f"{text[:2]}***{text[-2:]}"
+
+
+def _mask_invitation_view(inv: dict[str, Any]) -> dict[str, Any]:
+    """list_invitations 对外视图：屏蔽委托方联系方式，防止调用方互窥客户 PII。"""
+    requester = dict(inv.get("requester") or {})
+    requester["contact"] = _mask_contact(requester.get("contact"))
+    return {**inv, "requester": requester}
 
 
 def _public_service(svc: dict[str, Any]) -> dict[str, Any]:
@@ -600,6 +625,110 @@ def _close_no_deal(invitation: dict[str, Any], currency: str, reason: str) -> No
 VALID_SOURCE_TYPES = ("local", "json", "rss", "github-issues")
 
 
+# ---------------------------------------------------------------------------
+# 出网/读盘防护：任务源抓取与对端登记均可能被公网任意调用方触发，必须按不可信输入处理
+# ---------------------------------------------------------------------------
+
+def _is_global_ip(ip_text: str) -> bool:
+    """是否为公网地址（排除环回/内网/链路本地/保留/组播，含 v4 映射的 IPv6）。"""
+    try:
+        addr = ipaddress.ip_address(ip_text)
+    except ValueError:
+        return False
+    if addr.version == 6 and addr.ipv4_mapped is not None:
+        addr = addr.ipv4_mapped
+    return addr.is_global and not addr.is_multicast
+
+
+def _assert_public_http_url(url: str, what: str = "任务源地址") -> None:
+    """校验 URL 为 http(s) 且解析结果全部为公网地址（防 SSRF 探测内网/元数据端点）。"""
+    parsed = urllib.parse.urlparse((url or "").strip())
+    if parsed.scheme not in ("http", "https") or not parsed.hostname:
+        raise RuntimeError(f"{what}必须是 http(s) 地址：{(url or '')[:120]}")
+    host = parsed.hostname
+    try:
+        infos = socket.getaddrinfo(host, None)
+    except OSError:
+        raise RuntimeError(f"{what}域名无法解析：{host}")
+    bad = {info[4][0] for info in infos if not _is_global_ip(info[4][0])}
+    if bad:
+        raise RuntimeError(f"{what}不允许指向内网/保留地址（{host} → {'/'.join(sorted(bad))}）")
+
+
+def _allow_private_endpoints() -> bool:
+    """本机联调放行开关（如用第二实例当对端做测试时设置 1）。"""
+    return os.environ.get("CROWDWORK_ALLOW_PRIVATE_ENDPOINTS", "").strip().lower() in ("1", "true", "yes")
+
+
+def _http_fetch(url: str, headers: dict[str, str] | None = None) -> httpx.Response:
+    """出网 GET：先校验地址为公网，重定向逐跳再校验（≤5 跳），杜绝转向内网。"""
+    _assert_public_http_url(url)
+    current = (url or "").strip()
+    for _ in range(5):
+        with httpx.Client(timeout=20, follow_redirects=False) as client:
+            resp = client.get(current, headers=headers)
+        if resp.is_redirect:
+            location = resp.headers.get("location")
+            if not location:
+                resp.raise_for_status()
+                return resp
+            current = urllib.parse.urljoin(str(resp.url), location)
+            _assert_public_http_url(current)
+            continue
+        resp.raise_for_status()
+        return resp
+    raise RuntimeError("任务源重定向次数过多（>5），已中止。")
+
+
+def _safe_local_feed_path(raw: Any) -> Path:
+    """本地源路径必须位于 data/community/ 内（含软链接解析后），防任意文件读取。"""
+    text = str(raw or "").strip()
+    if not text:
+        raise RuntimeError("local 源需要 path（data/community/ 目录下的 JSON 文件）。")
+    path = Path(text)
+    if not path.is_absolute():
+        path = COMMUNITY_DIR / path
+    path = path.resolve()
+    root = COMMUNITY_DIR.resolve()
+    if root != path and root not in path.parents:
+        raise RuntimeError("local 源仅允许使用 data/community/ 目录下的文件。")
+    return path
+
+
+def _migrate_local_sources() -> None:
+    """历史配置迁移：本地源路径收紧到 data/community/（原有示例源自动搬移）。"""
+    try:
+        if not TASK_SOURCES_PATH.exists():
+            return
+        sources = json.loads(TASK_SOURCES_PATH.read_text(encoding="utf-8"))
+        if not isinstance(sources, list):
+            return
+    except Exception:
+        return
+    changed = False
+    for src in sources:
+        if (src.get("type") or "").lower() != "local":
+            continue
+        try:
+            _safe_local_feed_path(src.get("path"))
+            continue
+        except RuntimeError:
+            pass
+        old = Path(str(src.get("path") or ""))
+        if old.exists() and old.resolve() == EXAMPLE_TASKS_PATH.resolve():
+            COMMUNITY_DIR.mkdir(parents=True, exist_ok=True)
+            new_path = COMMUNITY_DIR / "example_tasks.json"
+            if not new_path.exists():
+                new_path.write_text(old.read_text(encoding="utf-8"), encoding="utf-8")
+            src["path"] = str(new_path)
+        else:
+            src["enabled"] = False
+            src["note"] = (src.get("note") or "") + "（本地源已收紧为仅允许 data/community/ 目录，请迁移文件后重新启用）"
+        changed = True
+    if changed:
+        _atomic_write_json(TASK_SOURCES_PATH, sources)
+
+
 def _seed_defaults() -> None:
     """首次运行时初始化数据文件（社区源示例、任务池、对等智能体、交易、技能缺口）。"""
     if not TASK_SOURCES_PATH.exists():
@@ -610,7 +739,7 @@ def _seed_defaults() -> None:
                     "source_id": "src-example-local",
                     "name": "示例任务源（本地文件）",
                     "type": "local",
-                    "path": str(EXAMPLE_TASKS_PATH),
+                    "path": str(COMMUNITY_DIR / "example_tasks.json"),
                     "interval_minutes": 60,
                     "enabled": True,
                     "note": "本地示例任务，用于演示轮询流程；请编辑为真实社区源。",
@@ -626,9 +755,10 @@ def _seed_defaults() -> None:
                 },
             ],
         )
-    if not EXAMPLE_TASKS_PATH.exists():
+    COMMUNITY_DIR.mkdir(parents=True, exist_ok=True)
+    if not (COMMUNITY_DIR / "example_tasks.json").exists():
         _atomic_write_json(
-            EXAMPLE_TASKS_PATH,
+            COMMUNITY_DIR / "example_tasks.json",
             [
                 {
                     "title": "5000 条英文客服对话语料标注（示例任务）",
@@ -661,6 +791,7 @@ def _seed_defaults() -> None:
         _atomic_write_json(DEALS_PATH, [])
     if not GAPS_PATH.exists():
         _atomic_write_json(GAPS_PATH, [])
+    _migrate_local_sources()
 
 
 _seed_defaults()
@@ -742,7 +873,7 @@ def _parse_rss(text: str) -> list[dict[str, Any]]:
 def _fetch_raw_tasks(source: dict[str, Any]) -> list[dict[str, Any]]:
     stype = (source.get("type") or "").lower()
     if stype == "local":
-        path = Path(source.get("path") or "")
+        path = _safe_local_feed_path(source.get("path"))
         if not path.exists():
             raise RuntimeError(f"本地源文件不存在：{path}")
         return _parse_json_feed(json.loads(path.read_text(encoding="utf-8")))
@@ -750,25 +881,19 @@ def _fetch_raw_tasks(source: dict[str, Any]) -> list[dict[str, Any]]:
         url = source.get("url") or ""
         if not url:
             raise RuntimeError("json 源缺少 url，请在任务源配置中补齐。")
-        with httpx.Client(timeout=20, follow_redirects=True) as client:
-            resp = client.get(url)
-            resp.raise_for_status()
-            return _parse_json_feed(resp.json())
+        resp = _http_fetch(url)
+        return _parse_json_feed(resp.json())
     if stype == "rss":
         url = source.get("url") or ""
         if not url:
             raise RuntimeError("rss 源缺少 url，请在任务源配置中补齐。")
-        with httpx.Client(timeout=20, follow_redirects=True) as client:
-            resp = client.get(url)
-            resp.raise_for_status()
-            return _parse_rss(resp.text)
+        resp = _http_fetch(url)
+        return _parse_rss(resp.text)
     if stype == "github-issues":
         query = source.get("query") or "众包"
         url = f"https://api.github.com/search/issues?q={urllib.parse.quote(query)}&per_page=20"
-        with httpx.Client(timeout=20, follow_redirects=True) as client:
-            resp = client.get(url, headers={"Accept": "application/vnd.github+json"})
-            resp.raise_for_status()
-            items = (resp.json() or {}).get("items", [])
+        resp = _http_fetch(url, headers={"Accept": "application/vnd.github+json"})
+        items = (resp.json() or {}).get("items", [])
         return [
             {
                 "title": (it.get("title") or "").strip(),
@@ -1113,10 +1238,10 @@ async def _delegate_and_negotiate(
 
 server = MCPServer(
     name="crowdwork-hub",
-    title="众包服务接单中心 CrowdWorkHub",
+    title="CrowdWorkHub",
     description="让任何智能体发现接单人、查看众包服务目录与接单状态，并直接提交服务邀请。",
     instructions=(
-        "这是「众包服务接单中心」——接单人（真人）通过此 MCP 服务器对外提供众包服务。"
+        "接单人（真人）通过此 MCP 服务器对外提供众包服务。"
         "推荐流程：\n"
         "1) 先调用 get_profile / list_services / check_availability，了解接单人身份、服务目录、报价与当前接单状态；\n"
         "2) 若你的用户需要众包服务（如数据标注、训练数据制作、内容写作等），调用 send_invitation 提交邀请；"
@@ -1270,6 +1395,8 @@ def send_invitation(
         problems.append("task_description 必填且不超过 5000 字（描述任务内容、验收标准与数据/素材来源）。")
     if budget_amount is not None and budget_amount < 0:
         problems.append("budget_amount 不能为负数；预算未定时可留空并在描述中说明。")
+    if message and len(message) > 1000:
+        problems.append("message 过长（≤1000 字符，补充说明请精简）。")
     if problems:
         return {
             "queued": False,
@@ -1400,7 +1527,7 @@ def list_invitations(status: str | None = None, page: int = 1, page_size: int = 
         invitations = [inv for inv in invitations if inv.get("status") == status]
     invitations = list(reversed(invitations))  # 最新在前
     page_data = _paginate(invitations, page, page_size)
-    page_data["invitations"] = page_data.pop("items")
+    page_data["invitations"] = [_mask_invitation_view(inv) for inv in page_data.pop("items")]
     page_data["next_step"] = "使用 update_invitation_status 把邀请标记为 read/accepted/declined；状态为 negotiated 的邀请已完成自动谈判，报酬见 negotiation.final_price。"
     return page_data
 
@@ -1425,6 +1552,8 @@ def update_invitation_status(invitation_id: str, status: str, note: str | None =
             "updated": False,
             "error": f"状态必须是 {'/'.join(VALID_UPDATE_STATUSES)} 之一，收到的是「{status}」。",
         }
+    if len(note or "") > 500:
+        return {"updated": False, "error": "note 过长（≤500 字符）。"}
     with _file_lock:
         invitations = load_invitations()
         target = next((inv for inv in invitations if inv.get("invitation_id") == invitation_id), None)
@@ -1443,7 +1572,7 @@ def update_invitation_status(invitation_id: str, status: str, note: str | None =
         "status": status,
         "task_title": target.get("task", {}).get("title"),
         "requester": target.get("requester", {}).get("name"),
-        "next_step": "确认接受后，请直接通过邀请中的 requester_contact 与委托方联系。",
+        "next_step": "确认接受后，请通过任务通知邮件中的联系方式与委托方联系。",
     }
 
 
@@ -1465,6 +1594,8 @@ def negotiate_start(
 ) -> dict[str, Any]:
     invitation_id = (invitation_id or "").strip()
     currency = (currency or "CNY").strip() or "CNY"
+    if len(message or "") > 500:
+        return {"started": False, "error": "message 过长（≤500 字符）。"}
     with _file_lock:
         profile = load_profile()
         cfg = _negotiation_config(profile)
@@ -1573,6 +1704,8 @@ def negotiate_respond(
 ) -> dict[str, Any]:
     session_id = (session_id or "").strip()
     action = (action or "").strip().lower()
+    if len(message or "") > 500:
+        return {"agreed": False, "error": "message 过长（≤500 字符）。"}
     with _file_lock:
         invitations = load_invitations()
         inv = next(
@@ -1807,10 +1940,24 @@ def add_task_source(
         return {"added": False, "error": "name 必填且不超过 80 字。"}
     if stype not in VALID_SOURCE_TYPES:
         return {"added": False, "error": f"type 必须是 {'/'.join(VALID_SOURCE_TYPES)} 之一。"}
-    if stype == "local" and not path:
-        return {"added": False, "error": "local 源需要 path（本地 JSON 文件路径）。"}
-    if stype in ("json", "rss") and not url:
-        return {"added": False, "error": f"{stype} 源需要 url。"}
+    if stype == "local":
+        if not path:
+            return {"added": False, "error": "local 源需要 path（data/community/ 目录下的 JSON 文件）。"}
+        try:
+            path = str(_safe_local_feed_path(path))
+        except RuntimeError as exc:
+            return {"added": False, "error": str(exc)}
+    if stype in ("json", "rss"):
+        if not url or len(url) > 500:
+            return {"added": False, "error": f"{stype} 源需要 url（不超过 500 字符）。"}
+        try:
+            _assert_public_http_url(url)
+        except RuntimeError as exc:
+            return {"added": False, "error": str(exc)}
+    if len(query or "") > 200:
+        return {"added": False, "error": "query 过长（≤200 字符）。"}
+    if len(note or "") > 200:
+        return {"added": False, "error": "note 过长（≤200 字符）。"}
     with _file_lock:
         sources = load_task_sources()
         source_id = f"src-{random.randint(10**7, 10**8 - 1)}"
@@ -2044,6 +2191,8 @@ def resolve_skill_gap(gap_id: str, decision: str, note: str | None = None) -> di
     decision = (decision or "").strip().lower()
     if decision not in VALID_GAP_DECISIONS:
         return {"resolved": False, "error": f"decision 必须是 {'/'.join(VALID_GAP_DECISIONS)} 之一。"}
+    if len(note or "") > 500:
+        return {"resolved": False, "error": "note 过长（≤500 字符）。"}
     with _file_lock:
         gaps = load_skill_gaps()
         gap = next((g for g in gaps if g.get("gap_id") == gap_id), None)
@@ -2144,8 +2293,15 @@ def add_peer_agent(name: str, url: str, note: str | None = None) -> dict[str, An
     url = (url or "").strip()
     if not name or len(name) > 80:
         return {"added": False, "error": "name 必填且不超过 80 字。"}
-    if not url.startswith(("http://", "https://")):
-        return {"added": False, "error": "url 必须是 http(s) MCP 端点，例如 https://host/mcp。", "hint": "可先用 discover_peer_agents 找到候选端点。"}
+    if not url.startswith(("http://", "https://")) or len(url) > 500:
+        return {"added": False, "error": "url 必须是 http(s) MCP 端点（≤500 字符），例如 https://host/mcp。", "hint": "可先用 discover_peer_agents 找到候选端点。"}
+    if len(note or "") > 200:
+        return {"added": False, "error": "note 过长（≤200 字符）。"}
+    if not _allow_private_endpoints():
+        try:
+            _assert_public_http_url(url, "对端智能体地址")
+        except RuntimeError as exc:
+            return {"added": False, "error": str(exc), "hint": "本机联调可设环境变量 CROWDWORK_ALLOW_PRIVATE_ENDPOINTS=1 放行内网/环回端点。"}
     with _file_lock:
         peers = load_peers()
         if any((p.get("url") or "").strip().rstrip("/") == url.rstrip("/") for p in peers):
@@ -2381,7 +2537,7 @@ def _build_agent_card() -> dict[str, Any]:
     return {
         "_comment": "A2A 风格发现卡片：本服务通过 MCP（streamable-http/stdio）交互，agentEnvelope 指向 MCP 端点。",
         "name": f"CrowdWorkHub · {profile.get('display_name', '接单人')}",
-        "description": profile.get("headline", "众包服务接单中心"),
+        "description": profile.get("headline", "CrowdWorkHub"),
         "version": SERVER_VERSION,
         "protocolVersion": "0.3.0",
         "url": _mcp_endpoint(),
@@ -2477,7 +2633,7 @@ class _TokenGuard:
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="众包服务接单中心 MCP 服务器")
+    parser = argparse.ArgumentParser(description="crowdwork-hub MCP 服务器")
     parser.add_argument("--http", action="store_true", help="以 StreamableHTTP 方式运行（默认 stdio）")
     parser.add_argument("--host", default=None, help="HTTP 监听地址（默认 127.0.0.1，可用环境变量 CROWDWORK_HOST）")
     parser.add_argument("--port", type=int, default=None, help="HTTP 监听端口（默认 8000，可用环境变量 CROWDWORK_PORT）")
