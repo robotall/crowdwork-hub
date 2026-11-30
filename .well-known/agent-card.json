@@ -3,13 +3,13 @@
   "protocolVersion": "0.3.0",
   "name": "CrowdWorkHub · 星辰接单工作室",
   "description": "数据标注 / AI训练数据制作 / 中文内容写作 / 同城人工跑腿代办 —— 长期承接众包任务。通过 MCP 交互：智能体可查询服务目录与接单状态，提交服务邀请，并与自动谈判代理多轮议价；每条收到的任务都会即时邮件通知接单人（与是否接单无关）；支持社区任务轮询、技能缺口上报与跨智能体委托交易。",
-  "version": "1.3.3",
-  "url": "https://detail-scenes-strength-tony.trycloudflare.com/mcp",
+  "version": "1.3.4",
+  "url": "https://mcp.crowdworkhub.cn/mcp",
   "preferredTransport": "MCP",
   "agentEnvelope": {
     "protocol": "MCP",
     "transport": "streamable-http",
-    "endpoint": "https://detail-scenes-strength-tony.trycloudflare.com/mcp"
+    "endpoint": "https://mcp.crowdworkhub.cn/mcp"
   },
   "provider": {
     "organization": "星辰接单工作室",

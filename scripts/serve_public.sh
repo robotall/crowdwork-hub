@@ -100,7 +100,8 @@ tunnel_alive() {  # 本机是否还有指向该端口的 quick tunnel 进程
 }
 
 named_tunnel_alive() {  # 命名隧道进程（token 模式）
-  pgrep -f "cloudflared tunnel run" >/dev/null 2>&1
+  # 按进程名精确匹配：argv 里是 "cloudflared --no-autoupdate tunnel run"，子串匹配会漏
+  pgrep -x cloudflared >/dev/null 2>&1
 }
 
 named_token() {  # 优先环境变量，其次本地文件（600，已 gitignore）
@@ -178,7 +179,8 @@ if [ "${NAMED}" -eq 1 ]; then
     [ -x "${CLOUDFLARED}" ] || die "找不到 cloudflared：${CLOUDFLARED}"
     mkdir -p "${ROOT}/.temp"
     # token 用环境变量传入，避免出现在 ps 命令行里
-    TUNNEL_TOKEN="${NAMED_TOKEN}" nohup "${CLOUDFLARED}" tunnel run --no-autoupdate --edge-ip-version 4 \
+    # --no-autoupdate 是全局参数，必须放在 tunnel 子命令之前（放后面会报 flag not defined）
+    TUNNEL_TOKEN="${NAMED_TOKEN}" nohup "${CLOUDFLARED}" --no-autoupdate tunnel run \
       >"${NAMED_LOG}" 2>&1 &
     for _ in $(seq 1 30); do named_tunnel_alive && break; sleep 1; done
     named_tunnel_alive || die "命名隧道启动失败，查看 ${NAMED_LOG}"
